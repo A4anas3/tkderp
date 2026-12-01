@@ -135,6 +135,7 @@ async def get_admin_dashboard(
             "urgent_demo_deadlines": demo_deadlines,
             "total_revenue_booked": float(total_revenue_booked),
             "total_cash_collected": float(total_collected),
+            "total_refunds": float(total_ref),
             "total_expenses": float(total_outflows),
             "net_operating_cash": float(net_operating_cash)
         },

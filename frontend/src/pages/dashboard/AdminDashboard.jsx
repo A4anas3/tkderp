@@ -160,7 +160,7 @@ export default function AdminDashboard() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-3.5">
           {/* Total Billed Fees */}
           <div className="bg-slate-50/70 rounded-xl p-3.5 sm:p-4 border border-slate-200 border-l-4 border-l-slate-400 shadow-2xs hover:shadow-xs transition-shadow flex flex-col justify-between">
             <div>
@@ -198,6 +198,26 @@ export default function AdminDashboard() {
             </div>
             <span className="text-[11px] text-emerald-800 font-semibold mt-2 leading-tight">
               Realized cash in bank & hand
+            </span>
+          </div>
+
+          {/* Total Refunds */}
+          <div className="bg-rose-50/40 rounded-xl p-3.5 sm:p-4 border border-rose-200 border-l-4 border-l-rose-500 shadow-2xs hover:shadow-xs transition-shadow flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-rose-900 uppercase tracking-wider">
+                  Total Refunds
+                </span>
+                <span className="text-[10px] font-bold text-rose-800 bg-rose-100/80 border border-rose-300 px-1.5 py-0.5 rounded">
+                  Refunds
+                </span>
+              </div>
+              <div className="text-xl sm:text-2xl font-black font-mono text-rose-900 mt-1.5 break-words tracking-tight">
+                ₹{(m.total_refunds || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              </div>
+            </div>
+            <span className="text-[11px] text-rose-800 font-semibold mt-2 leading-tight">
+              Money returned to students
             </span>
           </div>
 
