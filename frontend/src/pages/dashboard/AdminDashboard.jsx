@@ -19,6 +19,7 @@ import StatCard from '../../components/common/StatCard';
 import Badge from '../../components/common/Badge';
 import Button from '../../components/common/Button';
 import { dashboardApi } from '../../services/allApis';
+import { formatPaymentModeSummary } from '../../utils/paymentModeUtils';
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
@@ -347,7 +348,7 @@ export default function AdminDashboard() {
                       {p.student_name}
                     </span>
                     <div className="text-[11px] text-slate-700 font-mono truncate mt-0.5 font-medium">
-                      {p.payment_number} • <span className="uppercase font-bold text-slate-900">{p.payment_mode}</span>
+                      {p.payment_number} • <span className="uppercase font-bold text-slate-900">{formatPaymentModeSummary(p)}</span>
                     </div>
                   </div>
                   <div className="text-right shrink-0">

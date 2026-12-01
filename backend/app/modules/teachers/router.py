@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, and_, desc, case
+from sqlalchemy.orm import selectinload
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional, List, Union
@@ -1707,6 +1708,7 @@ async def get_teacher_collections(
 
     stmt = (
         select(Payment, Student, Admission)
+        .options(selectinload(Payment.parts))
         .join(Student, Payment.student_id == Student.id)
         .join(Admission, Payment.admission_id == Admission.id)
         .where(or_(*conds))
@@ -1735,7 +1737,12 @@ async def get_teacher_collections(
     for p, stu, adm in rows:
         amt_f = float(p.amount)
         tot_coll += p.amount
-        by_mode[p.payment_mode] += amt_f
+        p_parts = getattr(p, "parts", None) or []
+        if p_parts:
+            for pt in p_parts:
+                by_mode[pt.mode] += float(pt.amount)
+        else:
+            by_mode[p.payment_mode] += amt_f
 
         items.append(TeacherCollectionItem(
             payment_id=p.id,
@@ -1743,6 +1750,10 @@ async def get_teacher_collections(
             payment_date=p.payment_date,
             amount=amt_f,
             payment_mode=p.payment_mode,
+            parts=[
+                {"mode": pt.mode, "amount": float(pt.amount), "reference": pt.reference}
+                for pt in p_parts
+            ],
             transaction_reference=p.transaction_reference,
             student_id=stu.id,
             student_name=stu.name,

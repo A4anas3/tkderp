@@ -850,6 +850,7 @@ async def get_admission_slips(
         select(Payment)
         .options(
             selectinload(Payment.allocations),
+            selectinload(Payment.parts),
             selectinload(Payment.student)
         )
         .where(Payment.admission_id == admission_id)
@@ -983,12 +984,22 @@ async def get_admission_slips(
             }
             for a in p.allocations
         ]
+        p_parts = [
+            {
+                "id": str(pt.id),
+                "mode": pt.mode,
+                "amount": float(pt.amount),
+                "reference": pt.reference,
+            }
+            for pt in (getattr(p, "parts", None) or [])
+        ]
         p_collector = resolve_payment_collector_name(p)
         p_receipt_data = {
             "payment_number": p.payment_number,
             "payment_date": p.payment_date.isoformat(),
             "amount": float(p.amount),
             "payment_mode": p.payment_mode,
+            "parts": p_parts,
             "transaction_reference": p.transaction_reference,
             "collector_name": p_collector,
             "student_name": admission.student.full_name if admission.student else admission.student_name_snapshot,
@@ -1006,6 +1017,7 @@ async def get_admission_slips(
             "allocations": alloc_data
         }
         title_suffix = "Initial Payment" if idx == 0 and p.amount < admission.total_payable else "Due Balance Cleared" if p.amount >= admission.balance_due else "Installment Payment"
+        from app.modules.payments.schemas import format_payment_mode_summary
         slips.append(
             SlipItemResponse(
                 id=p.id,
@@ -1014,7 +1026,7 @@ async def get_admission_slips(
                 date=p.payment_date,
                 title=f"Payment Receipt #{idx + 1} ({title_suffix})",
                 amount=p.amount,
-                mode=p.payment_mode,
+                mode=format_payment_mode_summary(p.payment_mode, p_parts),
                 ref=p.transaction_reference,
                 collector_or_processor=p_collector,
                 notes=p.notes,

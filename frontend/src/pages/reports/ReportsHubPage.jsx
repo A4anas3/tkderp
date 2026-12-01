@@ -49,6 +49,7 @@ import InstituteLogo from '../../components/common/InstituteLogo';
 import { reportApi, subjectApi } from '../../services/allApis';
 import { useAuth } from '../../context/AuthContext';
 import { useInstitute } from '../../context/InstituteContext';
+import { formatPaymentModeSummary, isSplitPayment } from '../../utils/paymentModeUtils';
 
 const PIE_COLORS = ['#059669', '#3b82f6', '#8b5cf6', '#f59e0b', '#ec4899', '#06b6d4', '#64748b'];
 
@@ -1046,8 +1047,8 @@ export default function ReportsHubPage() {
                             ₹{(t.amount ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
                           <td className="p-2.5 text-center">
-                            <Badge variant={t.payment_mode === 'CASH' ? 'success' : 'teal'} size="xs">
-                              {t.payment_mode}
+                            <Badge variant={isSplitPayment(t) ? 'purple' : t.payment_mode === 'CASH' ? 'success' : 'teal'} size="xs">
+                              {formatPaymentModeSummary(t)}
                             </Badge>
                           </td>
                           <td className="p-2.5 font-semibold text-slate-800">{t.cashier_name}</td>
@@ -2321,7 +2322,7 @@ export default function ReportsHubPage() {
                     <td className="p-1 border border-black">{t.student_name}</td>
                     <td className="p-1 border border-black font-mono">{t.admission_number}</td>
                     <td className="p-1 border border-black text-right font-mono font-black">₹{(t.amount ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                    <td className="p-1 border border-black">{t.payment_mode}</td>
+                    <td className="p-1 border border-black">{formatPaymentModeSummary(t)}</td>
                     <td className="p-1 border border-black">{t.cashier_name}</td>
                   </tr>
                 ))}

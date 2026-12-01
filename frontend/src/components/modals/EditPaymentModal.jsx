@@ -6,6 +6,7 @@ import Select from '../common/Select';
 import Button from '../common/Button';
 import { paymentApi } from '../../services/allApis';
 import { useToast } from '../../context/ToastContext';
+import { formatPaymentModeSummary, isSplitPayment } from '../../utils/paymentModeUtils';
 
 export default function EditPaymentModal({
   isOpen,
@@ -33,6 +34,8 @@ export default function EditPaymentModal({
   }, [payment]);
 
   if (!payment) return null;
+
+  const isCurrentlySplit = isSplitPayment(payment) || payment.payment_mode === 'SPLIT';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -103,6 +106,9 @@ export default function EditPaymentModal({
           value={paymentMode}
           onChange={(e) => setPaymentMode(e.target.value)}
           options={[
+            ...(isCurrentlySplit
+              ? [{ value: 'SPLIT', label: `Keep Split (${formatPaymentModeSummary(payment)})` }]
+              : []),
             { value: 'CASH', label: 'Cash Payment' },
             { value: 'UPI', label: 'UPI / QR Code' },
             { value: 'BANK_TRANSFER', label: 'Bank Transfer (NEFT/IMPS)' },

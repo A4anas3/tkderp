@@ -24,6 +24,7 @@ import EditPaymentModal from '../../components/modals/EditPaymentModal';
 import IssueRefundModal from '../../components/modals/IssueRefundModal';
 import RefundReceiptModal from '../../components/receipts/RefundReceiptModal';
 import PaymentDetailModal from '../../components/modals/PaymentDetailModal';
+import { formatPaymentModeSummary, isSplitPayment } from '../../utils/paymentModeUtils';
 
 export default function PaymentsPage() {
   const navigate = useNavigate();
@@ -165,20 +166,26 @@ export default function PaymentsPage() {
       header: 'Mode & Ref',
       render: (p) => (
         <div className="text-xs">
-          <Badge
-            size="xs"
-            variant={
-              p.payment_mode === 'CASH'
-                ? 'neutral'
-                : p.payment_mode === 'UPI'
-                ? 'primary'
-                : 'purple'
-            }
-          >
-            {p.payment_mode}
-          </Badge>
+          {isSplitPayment(p) ? (
+            <Badge size="xs" variant="purple">
+              {formatPaymentModeSummary(p)}
+            </Badge>
+          ) : (
+            <Badge
+              size="xs"
+              variant={
+                p.payment_mode === 'CASH'
+                  ? 'neutral'
+                  : p.payment_mode === 'UPI'
+                  ? 'primary'
+                  : 'purple'
+              }
+            >
+              {p.payment_mode}
+            </Badge>
+          )}
           {p.transaction_reference && (
-            <span className="text-[10px] text-slate-700 block font-mono font-semibold">
+            <span className="text-[10px] text-slate-700 block font-mono font-semibold mt-0.5">
               Ref: {p.transaction_reference}
             </span>
           )}

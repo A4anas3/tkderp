@@ -24,6 +24,7 @@ import PaymentReceiptModal from '../../components/receipts/PaymentReceiptModal';
 import IssueRefundModal from '../../components/modals/IssueRefundModal';
 import RefundReceiptModal from '../../components/receipts/RefundReceiptModal';
 import { formatIndianDate, formatCycleLabel } from '../../utils/dateCycleUtils';
+import { formatPaymentModeSummary, getPaymentModeLabel, isSplitPayment } from '../../utils/paymentModeUtils';
 
 export default function PaymentDetailPage() {
   const { id } = useParams();
@@ -182,9 +183,11 @@ export default function PaymentDetailPage() {
           <div className="font-mono font-black text-2xl sm:text-4xl text-emerald-800 mt-1 break-all sm:break-normal">
             ₹{payment.amount ? Number(payment.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '0.00'}
           </div>
-          <div className="flex items-center gap-2 text-xs text-slate-600 mt-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 mt-1">
             <span>Payment Mode:</span>
-            <span className="font-bold text-black uppercase">{payment.payment_mode}</span>
+            <span className="font-bold text-black">
+              {isSplitPayment(payment) ? formatPaymentModeSummary(payment) : payment.payment_mode}
+            </span>
             {payment.reference_number && (
               <>
                 <span>•</span>
@@ -192,6 +195,20 @@ export default function PaymentDetailPage() {
               </>
             )}
           </div>
+          {isSplitPayment(payment) && (
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {payment.parts.map((pt, idx) => (
+                <span
+                  key={pt.id || idx}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px] font-mono text-slate-800"
+                >
+                  <span className="font-bold text-black">{getPaymentModeLabel(pt.mode)}:</span>
+                  <span>₹{Number(pt.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                  {pt.reference && <span className="text-slate-500">({pt.reference})</span>}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-col sm:items-end gap-1 text-xs">

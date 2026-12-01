@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Header
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_, desc, delete
+from sqlalchemy import select, func, or_, and_, desc, delete
 from sqlalchemy.orm import selectinload, joinedload
 
 from app.core.cache import (
@@ -19,10 +19,10 @@ from app.core.cache import (
 from app.database.session import get_db
 from app.core.dependencies import require_staff, require_cashier_or_admin, require_admin
 from app.database.models import (
-    Payment, PaymentAllocation, Admission, AdmissionItem, Student, User, Refund, AuditLog, FinancialTransaction, Subject
+    Payment, PaymentPart, PaymentAllocation, Admission, AdmissionItem, Student, User, Refund, AuditLog, FinancialTransaction, Subject
 )
 from app.modules.payments.schemas import (
-    PaymentCreate, PaymentUpdate, PaymentResponse, PaymentAllocationResponse, PaymentReceiptResponse,
+    PaymentCreate, PaymentUpdate, PaymentResponse, PaymentPartResponse, PaymentAllocationResponse, PaymentReceiptResponse,
     RefundCreate, RefundResponse, RefundReceiptResponse, TransactionResponse
 )
 from app.common.calculations import allocate_payment_proportionally
@@ -36,6 +36,20 @@ from app.modules.ledger.service import (
 )
 
 router = APIRouter(prefix="/api/payments", tags=["Payments"])
+
+
+def _serialize_parts(payment: Optional[Payment]) -> list[PaymentPartResponse]:
+    if not payment or not getattr(payment, "parts", None):
+        return []
+    return [
+        PaymentPartResponse(
+            id=pt.id,
+            mode=pt.mode,
+            amount=pt.amount,
+            reference=pt.reference,
+        )
+        for pt in payment.parts
+    ]
 
 @router.get("", response_model=PageResponse[PaymentResponse])
 async def list_payments(
@@ -60,6 +74,7 @@ async def list_payments(
         select(Payment)
         .options(
             selectinload(Payment.allocations),
+            selectinload(Payment.parts),
             selectinload(Payment.admission).selectinload(Admission.items),
             selectinload(Payment.student)
         )
@@ -85,8 +100,14 @@ async def list_payments(
         count_query = count_query.where(Payment.admission_id == admission_id)
 
     if payment_mode:
-        query = query.where(Payment.payment_mode == payment_mode)
-        count_query = count_query.where(Payment.payment_mode == payment_mode)
+        m_up = payment_mode.strip().upper()
+        if m_up != "ALL":
+            mode_clause = or_(
+                and_(~Payment.parts.any(), Payment.payment_mode == m_up),
+                Payment.parts.any(PaymentPart.mode == m_up),
+            )
+            query = query.where(mode_clause)
+            count_query = count_query.where(mode_clause)
 
     total_result = await db.execute(count_query)
     total = total_result.scalar_one()
@@ -129,7 +150,8 @@ async def list_payments(
                 valid_from=p.valid_from,
                 valid_to=p.valid_to,
                 fee_period=p.fee_period,
-                allocations=alloc_resps
+                allocations=alloc_resps,
+                parts=_serialize_parts(p),
             )
         )
 
@@ -166,7 +188,7 @@ async def list_transactions(
         .options(
             selectinload(FinancialTransaction.admission).selectinload(Admission.items),
             selectinload(FinancialTransaction.student),
-            selectinload(FinancialTransaction.payment)
+            selectinload(FinancialTransaction.payment).selectinload(Payment.parts)
         )
     )
 
@@ -175,7 +197,13 @@ async def list_transactions(
     if admission_id:
         query = query.where(FinancialTransaction.admission_id == admission_id)
     if payment_mode and payment_mode != "ALL":
-        query = query.where(FinancialTransaction.mode == payment_mode)
+        m_up = payment_mode.strip().upper()
+        query = query.where(
+            or_(
+                FinancialTransaction.mode == m_up,
+                FinancialTransaction.payment.has(Payment.parts.any(PaymentPart.mode == m_up)),
+            )
+        )
     if txn_type and txn_type != "ALL":
         query = query.where(FinancialTransaction.txn_type == txn_type)
     if search:
@@ -226,7 +254,8 @@ async def list_transactions(
                 course_name=c_str,
                 fee_period=t.payment.fee_period if t.payment else None,
                 payment_id=t.payment_id,
-                refund_id=t.refund_id
+                refund_id=t.refund_id,
+                parts=_serialize_parts(t.payment) if t.payment else [],
             )
         )
 
@@ -274,7 +303,8 @@ async def record_payment(
         valid_to=payload.valid_to,
         fee_period=payload.fee_period,
         allocation_mode=payload.allocation_mode,
-        manual_allocations=payload.manual_allocations
+        manual_allocations=payload.manual_allocations,
+        parts=payload.parts,
     )
 
     alloc_resps = [
@@ -306,7 +336,8 @@ async def record_payment(
         valid_from=payment.valid_from,
         valid_to=payment.valid_to,
         fee_period=payment.fee_period,
-        allocations=alloc_resps
+        allocations=alloc_resps,
+        parts=_serialize_parts(payment),
     )
 
     if idempotency_key:
@@ -342,6 +373,7 @@ async def get_payment_receipt(
         select(Payment)
         .options(
             selectinload(Payment.allocations),
+            selectinload(Payment.parts),
             selectinload(Payment.admission).selectinload(Admission.items).joinedload(AdmissionItem.subject).joinedload(Subject.teacher),
             selectinload(Payment.student)
         )
@@ -403,6 +435,7 @@ async def get_payment_receipt(
         valid_to=p.valid_to,
         fee_period=p.fee_period,
         allocations=paged_alloc_data,
+        parts=_serialize_parts(p),
         allocations_total=alloc_total,
         allocations_total_pages=alloc_total_pages,
         allocations_page=cur_page,
@@ -422,6 +455,7 @@ async def update_payment(
         select(Payment)
         .options(
             selectinload(Payment.allocations),
+            selectinload(Payment.parts),
             selectinload(Payment.admission).selectinload(Admission.items),
             selectinload(Payment.student)
         )
@@ -466,7 +500,7 @@ async def update_payment(
     # Re-fetch payment and allocations fresh from DB
     res = await db.execute(
         select(Payment)
-        .options(selectinload(Payment.admission), selectinload(Payment.student))
+        .options(selectinload(Payment.admission), selectinload(Payment.student), selectinload(Payment.parts))
         .where(Payment.id == payment_id)
     )
     updated_payment = res.scalar_one()
@@ -506,7 +540,8 @@ async def update_payment(
         valid_from=updated_payment.valid_from,
         valid_to=updated_payment.valid_to,
         fee_period=updated_payment.fee_period,
-        allocations=alloc_resps
+        allocations=alloc_resps,
+        parts=_serialize_parts(updated_payment),
     )
 
 @router.post("/refund", response_model=RefundResponse, status_code=status.HTTP_201_CREATED)

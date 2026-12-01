@@ -12,6 +12,10 @@ import {
   buildWhatsAppLink,
   buildPaymentReceiptWhatsAppMessage,
 } from '../../utils/whatsappHelpers';
+import {
+  getPaymentModeLabel,
+  isSplitPayment,
+} from '../../utils/paymentModeUtils';
 
 const formatCurrency = (amount) => {
   const num = Number(amount);
@@ -259,14 +263,33 @@ export default function PaymentReceiptModal({ isOpen, onClose, receipt, payment 
               <span className="text-slate-600 text-[10px] uppercase font-bold tracking-wider block">
                 Payment Mode & Ref:
               </span>
-              <span className="font-bold text-black uppercase">
-                {data.payment_mode}
-                {data.transaction_reference && (
-                  <span className="text-slate-700 font-mono font-normal normal-case ml-1">
-                    (Ref: {data.transaction_reference})
+              {isSplitPayment(data) ? (
+                <div className="space-y-0.5 mt-0.5">
+                  <span className="font-bold text-black uppercase block text-[11px]">
+                    Split Payment ({data.parts.length} modes)
                   </span>
-                )}
-              </span>
+                  <div className="space-y-0.5">
+                    {data.parts.map((pt, idx) => (
+                      <div key={pt.id || idx} className="text-[11px] font-mono text-black flex items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          {getPaymentModeLabel(pt.mode)}
+                          {pt.reference ? ` (Ref: ${pt.reference})` : ''}
+                        </span>
+                        <span className="font-bold">{formatCurrency(pt.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <span className="font-bold text-black uppercase">
+                  {data.payment_mode}
+                  {data.transaction_reference && (
+                    <span className="text-slate-700 font-mono font-normal normal-case ml-1">
+                      (Ref: {data.transaction_reference})
+                    </span>
+                  )}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -387,12 +410,27 @@ export default function PaymentReceiptModal({ isOpen, onClose, receipt, payment 
                 {/* Amount Paid in this Receipt — Bold Highlight */}
                 <tr className="bg-emerald-50 border-y-2 border-emerald-400">
                   <td className="p-2 border-r border-emerald-200 font-black text-emerald-950 uppercase text-xs">
-                    Fee Received in this Receipt ({data.payment_mode})
+                    Fee Received in this Receipt ({isSplitPayment(data) ? 'Split Payment' : data.payment_mode})
                   </td>
                   <td className="p-2 text-right font-mono font-black text-sm sm:text-base text-emerald-900">
                     {formatCurrency(currentPaid)}
                   </td>
                 </tr>
+
+                {isSplitPayment(data) &&
+                  data.parts.map((pt, idx) => (
+                    <tr key={pt.id || idx} className="bg-emerald-50/40">
+                      <td className="py-1 px-2 pl-4 border-r border-slate-200 text-slate-800 text-[11px] font-medium">
+                        ↳ Paid via <strong>{getPaymentModeLabel(pt.mode)}</strong>
+                        {pt.reference && (
+                          <span className="font-mono text-slate-600 ml-1">(Ref: {pt.reference})</span>
+                        )}
+                      </td>
+                      <td className="py-1 px-2 text-right font-mono font-bold text-emerald-900 text-xs">
+                        {formatCurrency(pt.amount)}
+                      </td>
+                    </tr>
+                  ))}
 
                 <tr className="bg-slate-50">
                   <td className="p-2 border-r border-slate-200 text-slate-800 font-semibold">

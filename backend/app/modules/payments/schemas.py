@@ -1,17 +1,63 @@
-from decimal import Decimal
-from typing import Optional, List
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Optional, List, Any
 from datetime import datetime, date
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 import uuid
+
+VALID_MODE_PATTERN = "^(CASH|UPI|BANK_TRANSFER|CARD|OTHER)$"
+VALID_MODES_SET = {"CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"}
+MODE_LABELS = {
+    "CASH": "Cash",
+    "UPI": "UPI",
+    "BANK_TRANSFER": "Bank Transfer",
+    "CARD": "Card",
+    "OTHER": "Other",
+}
+
+
+def format_payment_mode_summary(payment_mode: str, parts: Optional[List[Any]] = None) -> str:
+    """Format a payment's mode(s) for display (e.g. 'UPI ₹700 + Cash ₹500' for splits)."""
+    if not parts or len(parts) <= 1:
+        return payment_mode
+    chunks = []
+    for pt in parts:
+        m = pt.get("mode") if isinstance(pt, dict) else getattr(pt, "mode", "")
+        raw_amt = pt.get("amount") if isinstance(pt, dict) else getattr(pt, "amount", 0)
+        amt = Decimal(str(raw_amt or 0))
+        amt_str = f"₹{int(amt)}" if amt == amt.to_integral_value() else f"₹{amt:.2f}"
+        label = MODE_LABELS.get(str(m).upper(), str(m))
+        chunks.append(f"{label} {amt_str}")
+    return " + ".join(chunks)
+
+
+def _round2(val: Decimal) -> Decimal:
+    return Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
 
 class ManualAllocationItem(BaseModel):
     admission_item_id: uuid.UUID
     allocated_amount: Decimal = Field(..., ge=0)
 
+
+class PaymentPartInput(BaseModel):
+    mode: str = Field(..., pattern=VALID_MODE_PATTERN)
+    amount: Decimal = Field(..., gt=0)
+    reference: Optional[str] = Field(default=None, max_length=100)
+
+
+class PaymentPartResponse(BaseModel):
+    id: Optional[uuid.UUID] = None
+    mode: str
+    amount: Decimal
+    reference: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class PaymentCreate(BaseModel):
     admission_id: uuid.UUID
     amount: Decimal = Field(..., gt=0)
-    payment_mode: str = Field(default="CASH", pattern="^(CASH|UPI|BANK_TRANSFER|CARD|OTHER)$")
+    payment_mode: str = Field(default="CASH", pattern="^(CASH|UPI|BANK_TRANSFER|CARD|OTHER|SPLIT)$")
     transaction_reference: Optional[str] = None
     notes: Optional[str] = None
     valid_from: Optional[date] = None
@@ -19,13 +65,36 @@ class PaymentCreate(BaseModel):
     fee_period: Optional[str] = None
     allocation_mode: str = Field(default="PROPORTIONAL", pattern="^(PROPORTIONAL|SEQUENTIAL|MANUAL)$")
     manual_allocations: Optional[List[ManualAllocationItem]] = None
+    parts: Optional[List[PaymentPartInput]] = None
+
+    @model_validator(mode="after")
+    def validate_parts(self):
+        if self.parts is not None and len(self.parts) > 0:
+            total_amt = _round2(self.amount)
+            parts_sum = Decimal("0.00")
+            for pt in self.parts:
+                if pt.mode not in VALID_MODES_SET:
+                    raise ValueError(f"Invalid payment mode: {pt.mode}")
+                pt_amt = _round2(pt.amount)
+                if pt_amt <= Decimal("0.00"):
+                    raise ValueError("Each payment part amount must be greater than zero")
+                parts_sum += pt_amt
+            if parts_sum != total_amt:
+                raise ValueError(
+                    f"Sum of payment parts (₹{parts_sum}) must equal payment total (₹{total_amt})"
+                )
+        elif self.payment_mode == "SPLIT":
+            raise ValueError("Split payment requires at least 2 payment parts")
+        return self
+
 
 class PaymentUpdate(BaseModel):
     amount: Optional[Decimal] = Field(default=None, gt=0)
-    payment_mode: Optional[str] = Field(default=None, pattern="^(CASH|UPI|BANK_TRANSFER|CARD|OTHER)$")
+    payment_mode: Optional[str] = Field(default=None, pattern="^(CASH|UPI|BANK_TRANSFER|CARD|OTHER|SPLIT)$")
     transaction_reference: Optional[str] = None
     notes: Optional[str] = None
     edit_reason: str = Field(..., min_length=3, max_length=500)
+    parts: Optional[List[PaymentPartInput]] = None
 
 class RefundCreate(BaseModel):
     admission_id: uuid.UUID
@@ -115,6 +184,7 @@ class PaymentResponse(BaseModel):
     valid_to: Optional[date] = None
     fee_period: Optional[str] = None
     allocations: List[PaymentAllocationResponse] = Field(default_factory=list)
+    parts: List[PaymentPartResponse] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -137,6 +207,7 @@ class PaymentReceiptResponse(BaseModel):
     valid_to: Optional[date] = None
     fee_period: Optional[str] = None
     allocations: List[dict] = Field(default_factory=list)
+    parts: List[PaymentPartResponse] = Field(default_factory=list)
     allocations_total: int = 0
     allocations_total_pages: int = 1
     allocations_page: int = 1
@@ -158,6 +229,7 @@ class TransactionResponse(BaseModel):
     fee_period: Optional[str] = None
     payment_id: Optional[uuid.UUID] = None
     refund_id: Optional[uuid.UUID] = None
+    parts: List[PaymentPartResponse] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 

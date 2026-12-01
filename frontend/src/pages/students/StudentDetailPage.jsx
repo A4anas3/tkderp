@@ -71,6 +71,7 @@ import StudentIDCardModal from '../../components/modals/StudentIDCardModal';
 import GiveDemoModal from '../../components/modals/GiveDemoModal';
 import DemoPassModal from '../../components/modals/DemoPassModal';
 import { getCleanCancelReason, formatIndianDate, computeDaysRemaining, computeDaysRemainingForPeriods, computeGapDays } from '../../utils/dateCycleUtils';
+import { formatPaymentModeSummary } from '../../utils/paymentModeUtils';
 
 function getValidityStatus(adm) {
   if (adm.status === 'SUSPENDED') {
@@ -3097,7 +3098,7 @@ export default function StudentDetailPage() {
                         </span>
                       )}
                       <span className="bg-white border border-slate-200 text-black px-1.5 py-0.2 rounded text-[11px] font-semibold">
-                        {txn.mode}
+                        {formatPaymentModeSummary(txn)}
                       </span>
                       {txn.ref && (
                         <span className="text-[10px] text-slate-700 font-mono">
@@ -3238,7 +3239,7 @@ export default function StudentDetailPage() {
                         </td>
                         <td className="p-2.5 font-semibold text-slate-800">
                           <span className="bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded text-[11px]">
-                            {txn.mode}
+                            {formatPaymentModeSummary(txn)}
                           </span>
                           {txn.ref && (
                             <span className="block text-[10px] text-slate-700 font-mono">

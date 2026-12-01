@@ -4,14 +4,14 @@ from datetime import datetime, timezone, date, timedelta
 from decimal import Decimal
 from typing import Optional, List, Dict, Any, Tuple
 from fastapi import HTTPException
-from sqlalchemy import select, func, desc
+from sqlalchemy import select, func, desc, delete
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.inspection import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
-    Admission, AdmissionItem, Payment, PaymentAllocation, Refund, FinancialTransaction, AuditLog, Student, User,
+    Admission, AdmissionItem, Payment, PaymentPart, PaymentAllocation, Refund, FinancialTransaction, AuditLog, Student, User,
     Batch, Subject, Teacher, BatchSubject, TeacherEarning
 )
 from app.common.numbering import next_number
@@ -194,12 +194,13 @@ async def record_payment_service(
     valid_to: Optional[date] = None,
     fee_period: Optional[str] = None,
     allocation_mode: str = "PROPORTIONAL",
-    manual_allocations: Optional[Any] = None
+    manual_allocations: Optional[Any] = None,
+    parts: Optional[List[Any]] = None,
 ) -> Tuple[Payment, FinancialTransaction]:
     """
     Single source of truth for payment creation.
-    Creates Payment, PaymentAllocation rows, FinancialTransaction (TXN series),
-    recomputes admission totals, and records an AuditLog.
+    Creates Payment, optional PaymentPart rows (for split payments), PaymentAllocation rows,
+    FinancialTransaction (TXN series), recomputes admission totals, and records an AuditLog.
     """
     if getattr(admission, "document_status", "VALID") == "VOID":
         raise HTTPException(status_code=400, detail="Cannot accept payment on a VOID admission document")
@@ -215,6 +216,61 @@ async def record_payment_service(
     amount = round_money(amount)
     if amount <= Decimal("0.00"):
         raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
+
+    valid_modes = {"CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"}
+    parts_list = list(parts) if parts else []
+    split_parts_normalized: List[Tuple[str, Decimal, Optional[str]]] = []
+
+    if len(parts_list) == 1:
+        pt = parts_list[0]
+        pt_mode = (getattr(pt, "mode", None) if not isinstance(pt, dict) else pt.get("mode") or "").strip().upper()
+        pt_raw_amt = getattr(pt, "amount", None) if not isinstance(pt, dict) else pt.get("amount")
+        pt_ref = getattr(pt, "reference", None) if not isinstance(pt, dict) else pt.get("reference")
+        if pt_mode not in valid_modes:
+            raise HTTPException(status_code=400, detail=f"Invalid payment mode: {pt_mode}")
+        if pt_raw_amt is None:
+            raise HTTPException(status_code=400, detail="Payment part amount is required")
+        pt_amt = round_money(Decimal(str(pt_raw_amt)))
+        if pt_amt <= Decimal("0.00"):
+            raise HTTPException(status_code=400, detail="Payment part amount must be greater than zero")
+        if pt_amt != amount:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Sum of payment parts (₹{pt_amt}) must equal payment total (₹{amount})"
+            )
+        payment_mode = pt_mode
+        if pt_ref and not transaction_reference:
+            transaction_reference = str(pt_ref).strip() or None
+    elif len(parts_list) >= 2:
+        parts_sum = Decimal("0.00")
+        for pt in parts_list:
+            pt_mode = (getattr(pt, "mode", None) if not isinstance(pt, dict) else pt.get("mode") or "").strip().upper()
+            pt_raw_amt = getattr(pt, "amount", None) if not isinstance(pt, dict) else pt.get("amount")
+            pt_ref = getattr(pt, "reference", None) if not isinstance(pt, dict) else pt.get("reference")
+            if pt_mode not in valid_modes:
+                raise HTTPException(status_code=400, detail=f"Invalid payment mode: {pt_mode}")
+            if pt_raw_amt is None:
+                raise HTTPException(status_code=400, detail="Each payment part amount is required")
+            pt_amt = round_money(Decimal(str(pt_raw_amt)))
+            if pt_amt <= Decimal("0.00"):
+                raise HTTPException(status_code=400, detail="Each payment part amount must be greater than zero")
+            clean_ref = str(pt_ref).strip() if pt_ref is not None and str(pt_ref).strip() else None
+            split_parts_normalized.append((pt_mode, pt_amt, clean_ref))
+            parts_sum += pt_amt
+        if parts_sum != amount:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Sum of payment parts (₹{parts_sum}) must equal payment total (₹{amount})"
+            )
+        payment_mode = "SPLIT"
+        if not transaction_reference:
+            ref_bits = [f"{m}: {r}" for m, _, r in split_parts_normalized if r]
+            if ref_bits:
+                transaction_reference = ", ".join(ref_bits)[:100]
+    else:
+        payment_mode = (payment_mode or "CASH").strip().upper()
+        if payment_mode not in valid_modes:
+            raise HTTPException(status_code=400, detail=f"Invalid payment mode: {payment_mode}")
 
     allow_suspended = getattr(settings, "ALLOW_PAY_WHEN_SUSPENDED", False)
 
@@ -300,6 +356,20 @@ async def record_payment_service(
     db.add(payment)
     await db.flush()
 
+    part_objs = []
+    for pt_mode, pt_amt, pt_ref in split_parts_normalized:
+        pp = PaymentPart(
+            payment_id=payment.id,
+            mode=pt_mode,
+            amount=pt_amt,
+            reference=pt_ref,
+        )
+        db.add(pp)
+        part_objs.append(pp)
+    set_committed_value(payment, "parts", part_objs)
+    if part_objs:
+        await db.flush()
+
     # 2. Allocations via largest-remainder method
     try:
         alloc_tuples = allocate_payment_proportionally(
@@ -373,6 +443,10 @@ async def record_payment_service(
             "student_name": admission.student_name_snapshot,
             "amount": float(amount),
             "payment_mode": payment_mode,
+            "parts": [
+                {"mode": m, "amount": float(a), "reference": r}
+                for m, a, r in split_parts_normalized
+            ] if split_parts_normalized else None,
             "txn_number": txn_no
         })
     )
@@ -403,6 +477,9 @@ async def edit_payment_service(
 
     reversal_txn = None
     if new_mode is not None:
+        if new_mode != "SPLIT":
+            await db.execute(delete(PaymentPart).where(PaymentPart.payment_id == payment.id))
+            set_committed_value(payment, "parts", [])
         payment.payment_mode = new_mode
     if new_ref is not None:
         payment.transaction_reference = new_ref
@@ -413,6 +490,11 @@ async def edit_payment_service(
         new_amount = round_money(new_amount)
         if new_amount <= Decimal("0.00"):
             raise HTTPException(status_code=400, detail="New payment amount must be greater than zero")
+        if payment.payment_mode == "SPLIT":
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot change total amount of a split payment without changing to a single payment mode"
+            )
 
         # 1. Create reversal rows for the active positive allocations not yet reversed
         alloc_res = await db.execute(
@@ -566,7 +648,7 @@ async def edit_payment_service(
     )
     db.add(audit)
 
-    # Eagerly load all allocations so caller can inspect without lazy loading
+    # Eagerly load all allocations & parts so caller can inspect without lazy loading
     pa_res = await db.execute(
         select(PaymentAllocation)
         .where(PaymentAllocation.payment_id == payment.id)
@@ -574,6 +656,13 @@ async def edit_payment_service(
     )
     all_allocs = list(pa_res.scalars().all())
     set_committed_value(payment, "allocations", all_allocs)
+
+    pp_res = await db.execute(
+        select(PaymentPart)
+        .where(PaymentPart.payment_id == payment.id)
+        .order_by(PaymentPart.created_at)
+    )
+    set_committed_value(payment, "parts", list(pp_res.scalars().all()))
 
     return payment, reversal_txn
 

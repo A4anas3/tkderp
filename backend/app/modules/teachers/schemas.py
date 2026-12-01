@@ -309,6 +309,7 @@ class TeacherCollectionItem(BaseModel):
     payment_date: datetime
     amount: float
     payment_mode: str
+    parts: List[dict] = []
     transaction_reference: Optional[str] = None
     student_id: uuid.UUID
     student_name: str

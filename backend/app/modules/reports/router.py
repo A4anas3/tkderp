@@ -1643,12 +1643,13 @@ async def get_collections_report(
         mode_page_size=mode_page_size if format != "csv" else None,
     )
     if format == "csv":
+        from app.modules.payments.schemas import format_payment_mode_summary
         headers = ["Payment Number", "Date", "Student Name", "Reg No", "Admission Number", "Amount (₹)", "Payment Mode", "Cashier", "Reference", "Notes"]
         rows = [
             [
                 t["payment_number"], t["payment_date"][:10] if t["payment_date"] else "",
                 t["student_name"], t["student_code"], t["admission_number"],
-                t["amount"], t["payment_mode"], t["cashier_name"],
+                t["amount"], format_payment_mode_summary(t["payment_mode"], t.get("parts")), t["cashier_name"],
                 t["transaction_reference"], t["notes"]
             ]
             for t in report["transactions"]

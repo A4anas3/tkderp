@@ -29,6 +29,13 @@ class Payment(BaseModel):
     fee_period: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
     allocations: Mapped[List["PaymentAllocation"]] = relationship("PaymentAllocation", back_populates="payment", cascade="all, delete-orphan", lazy="selectin")
+    parts: Mapped[List["PaymentPart"]] = relationship(
+        "PaymentPart",
+        back_populates="payment",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="PaymentPart.created_at.asc()",
+    )
     admission: Mapped["app.modules.admissions.models.Admission"] = relationship("app.modules.admissions.models.Admission", lazy="joined")
     student: Mapped["app.modules.students.models.Student"] = relationship("app.modules.students.models.Student", lazy="joined")
     collector_user: Mapped[Optional["app.modules.users.models.User"]] = relationship(
@@ -36,6 +43,16 @@ class Payment(BaseModel):
         foreign_keys=[collected_by],
         lazy="joined"
     )
+
+class PaymentPart(BaseModel):
+    __tablename__ = "payment_parts"
+
+    payment_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("payments.id", ondelete="CASCADE"), nullable=False, index=True)
+    mode: Mapped[str] = mapped_column(String(30), nullable=False) # CASH, UPI, BANK_TRANSFER, CARD, OTHER
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    reference: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+
+    payment: Mapped["Payment"] = relationship("Payment", back_populates="parts")
 
 class PaymentAllocation(BaseModel):
     __tablename__ = "payment_allocations"

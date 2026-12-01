@@ -15,6 +15,7 @@ import Modal from '../common/Modal';
 import Button from '../common/Button';
 import Badge from '../common/Badge';
 import { formatIndianDate, formatCycleLabel } from '../../utils/dateCycleUtils';
+import { formatPaymentModeSummary, getPaymentModeLabel, isSplitPayment } from '../../utils/paymentModeUtils';
 
 export default function PaymentDetailModal({
   isOpen,
@@ -85,8 +86,8 @@ export default function PaymentDetailModal({
           <div>
             <span className="text-slate-500 block text-[11px]">Payment Mode</span>
             <span className="font-bold text-black flex items-center gap-1">
-              <CreditCard className="w-3.5 h-3.5 text-slate-500" />
-              {payment.payment_mode}
+              <CreditCard className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              {isSplitPayment(payment) ? formatPaymentModeSummary(payment) : payment.payment_mode}
             </span>
           </div>
 
@@ -136,14 +137,29 @@ export default function PaymentDetailModal({
         )}
 
         {/* Collected Amount Banner */}
-        <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-3.5 flex items-center justify-between">
-          <div>
-            <span className="text-xs font-semibold text-emerald-900 block">Total Amount Collected</span>
-            <span className="text-xs text-emerald-700 font-medium">Receipt finalized in accounts ledger</span>
+        <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-3.5 space-y-2">
+          <div className="flex items-center justify-between">
+            <div>
+              <span className="text-xs font-semibold text-emerald-900 block">Total Amount Collected</span>
+              <span className="text-xs text-emerald-700 font-medium">Receipt finalized in accounts ledger</span>
+            </div>
+            <span className="text-xl font-mono font-bold text-emerald-800">
+              ₹{Number(payment.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            </span>
           </div>
-          <span className="text-xl font-mono font-bold text-emerald-800">
-            ₹{Number(payment.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-          </span>
+          {isSplitPayment(payment) && (
+            <div className="pt-2 border-t border-emerald-200 flex flex-wrap gap-1.5">
+              {payment.parts.map((pt, idx) => (
+                <span
+                  key={pt.id || idx}
+                  className="inline-flex items-center gap-1 bg-white border border-emerald-200 rounded px-2 py-0.5 text-[11px] font-mono text-emerald-950"
+                >
+                  <strong>{getPaymentModeLabel(pt.mode)}:</strong>
+                  <span>₹{Number(pt.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Transaction Reference / Notes */}

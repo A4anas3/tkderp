@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatPaymentModeSummary } from './paymentModeUtils';
 
 /**
  * Standard WhatsApp SVG icon
@@ -63,7 +64,7 @@ export function buildPaymentReceiptWhatsAppMessage(data, instituteName = 'THAKUR
   const paymentDate = formatSlipDate(data.payment_date);
   const amountPaid = formatINR(data.amount || 0);
   const balanceDue = Number(data.remaining_balance_due !== undefined ? data.remaining_balance_due : 0);
-  const paymentMode = data.payment_mode || 'CASH';
+  const paymentMode = formatPaymentModeSummary(data) || 'CASH';
 
   let msg = `🎓 *${instituteName}*\n`;
   msg += `*Official Fee Payment Receipt*\n\n`;

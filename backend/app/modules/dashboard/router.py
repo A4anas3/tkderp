@@ -104,7 +104,10 @@ async def get_admin_dashboard(
 
     # Recent Payments
     recent_pay_res = await db.execute(
-        select(Payment).options(selectinload(Payment.student)).order_by(desc(Payment.payment_date)).limit(5)
+        select(Payment)
+        .options(selectinload(Payment.student), selectinload(Payment.parts))
+        .order_by(desc(Payment.payment_date))
+        .limit(5)
     )
     recent_payments = [
         {
@@ -113,6 +116,10 @@ async def get_admin_dashboard(
             "student_name": p.student.full_name if p.student else "Student",
             "amount": float(p.amount),
             "payment_mode": p.payment_mode,
+            "parts": [
+                {"mode": pt.mode, "amount": float(pt.amount), "reference": pt.reference}
+                for pt in (getattr(p, "parts", None) or [])
+            ],
             "date": p.payment_date.strftime("%Y-%m-%d %H:%M")
         }
         for p in recent_pay_res.scalars().all()

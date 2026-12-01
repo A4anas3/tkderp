@@ -50,6 +50,7 @@ import { useAuth } from '../../context/AuthContext';
 import { formatIndianDate } from '../../utils/dateCycleUtils';
 import { cleanMobileInput } from '../../utils/phoneUtils';
 import { compressImage } from '../../utils/imageCompressor';
+import { formatPaymentModeSummary, isSplitPayment } from '../../utils/paymentModeUtils';
 
 const ROSTER_PAGE_SIZE = 50;
 const HISTORY_PAGE_SIZE = 50;
@@ -1929,8 +1930,8 @@ export default function TeacherDetailPage() {
                         ₹{Number(c.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>
                       <td className="p-3 text-center">
-                        <Badge size="xs" variant="primary">
-                          {c.payment_mode}
+                        <Badge size="xs" variant={isSplitPayment(c) ? 'purple' : 'primary'}>
+                          {formatPaymentModeSummary(c)}
                         </Badge>
                       </td>
                       <td className="p-3 text-center">

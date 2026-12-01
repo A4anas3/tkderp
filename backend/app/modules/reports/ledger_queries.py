@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database.models import (
-    PaymentAllocation, AdmissionItem, Admission, Payment, Refund, User, Subject, Teacher, Batch, TeacherEarning,
+    PaymentAllocation, AdmissionItem, Admission, Payment, PaymentPart, Refund, User, Subject, Teacher, Batch, TeacherEarning,
     Student, Expense, ExpenseCategory, SalaryRecord, FinancialTransaction, Enquiry, EnquiryDemoItem
 )
 from app.common.active_student import today_kolkata
@@ -234,14 +234,17 @@ async def get_collections_by_mode(
     if end_dt:
         p_conds.append(Payment.payment_date < end_dt)
 
+    mode_expr = func.coalesce(PaymentPart.mode, Payment.payment_mode)
+    amt_expr = func.coalesce(PaymentPart.amount, Payment.amount)
     p_stmt = (
         select(
-            Payment.payment_mode,
-            func.count(Payment.id),
-            func.coalesce(func.sum(Payment.amount), Decimal("0.00"))
+            mode_expr,
+            func.count(func.distinct(Payment.id)),
+            func.coalesce(func.sum(amt_expr), Decimal("0.00"))
         )
+        .outerjoin(PaymentPart, PaymentPart.payment_id == Payment.id)
         .where(*p_conds)
-        .group_by(Payment.payment_mode)
+        .group_by(mode_expr)
     )
     p_rows = (await db.execute(p_stmt)).all()
 
@@ -704,7 +707,13 @@ async def get_collections_detailed(
     if end_dt:
         conds.append(Payment.payment_date < end_dt)
     if payment_mode and payment_mode.upper() != "ALL":
-        conds.append(Payment.payment_mode == payment_mode.upper())
+        m_up = payment_mode.strip().upper()
+        conds.append(
+            or_(
+                and_(~Payment.parts.any(), Payment.payment_mode == m_up),
+                Payment.parts.any(PaymentPart.mode == m_up),
+            )
+        )
     if cashier_id:
         conds.append(Payment.collected_by == cashier_id)
 
@@ -725,6 +734,7 @@ async def get_collections_detailed(
 
     stmt = (
         select(Payment, Student, Admission, User)
+        .options(selectinload(Payment.parts))
         .join(Student, Payment.student_id == Student.id)
         .join(Admission, Payment.admission_id == Admission.id)
         .outerjoin(User, Payment.collected_by == User.id)
@@ -764,6 +774,15 @@ async def get_collections_detailed(
             "payment_date": p.payment_date.isoformat() if p.payment_date else None,
             "amount": float(p.amount or Decimal("0.00")),
             "payment_mode": p.payment_mode,
+            "parts": [
+                {
+                    "id": str(pt.id),
+                    "mode": pt.mode,
+                    "amount": float(pt.amount),
+                    "reference": pt.reference,
+                }
+                for pt in (getattr(p, "parts", None) or [])
+            ],
             "transaction_reference": p.transaction_reference or "",
             "cashier_id": str(p.collected_by) if p.collected_by else None,
             "cashier_name": c_name,
@@ -780,7 +799,7 @@ async def get_collections_detailed(
     gross = sum((m["gross_collected"] for m in by_mode), Decimal("0.00"))
     ref = sum((m["total_refunded"] for m in by_mode), Decimal("0.00"))
     net = gross - ref
-    p_count = sum((m["payment_count"] for m in by_mode), 0)
+    p_count = sum((c["payment_count"] for c in by_cashier), 0)
 
     cashier_options = [
         {
