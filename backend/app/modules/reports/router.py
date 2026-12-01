@@ -1745,7 +1745,7 @@ async def get_dues_ageing_csv(
     return await get_dues_ageing_report(
         from_date=from_date, to_date=to_date, subject_id=subject_id,
         batch_id=batch_id, ageing_bucket=ageing_bucket, search=search,
-        format="csv", db=db, current_user=current_user
+        page=None, page_size=None, format="csv", db=db, current_user=current_user
     )
 
 
@@ -2010,7 +2010,7 @@ async def get_waivers_csv(
 ):
     return await get_waivers_report_api(
         from_date=from_date, to_date=to_date, admin_id=admin_id,
-        search=search, format="csv", db=db, current_user=current_user
+        search=search, page=None, page_size=None, format="csv", db=db, current_user=current_user
     )
 
 
@@ -2072,7 +2072,7 @@ async def get_refunds_csv(
 ):
     return await get_refunds_report_api(
         from_date=from_date, to_date=to_date, refund_mode=refund_mode,
-        search=search, format="csv", db=db, current_user=current_user
+        search=search, page=None, page_size=None, format="csv", db=db, current_user=current_user
     )
 
 
