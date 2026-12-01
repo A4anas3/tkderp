@@ -10,7 +10,6 @@ import {
   Calendar,
   CreditCard,
   User,
-  RotateCcw,
   ExternalLink,
   BookOpen
 } from 'lucide-react';
@@ -19,18 +18,14 @@ import Badge from '../../components/common/Badge';
 import PaginationBar from '../../components/common/PaginationBar';
 import { paymentApi } from '../../services/allApis';
 import { useToast } from '../../context/ToastContext';
-import { useAuth } from '../../context/AuthContext';
 import PaymentReceiptModal from '../../components/receipts/PaymentReceiptModal';
-import IssueRefundModal from '../../components/modals/IssueRefundModal';
-import RefundReceiptModal from '../../components/receipts/RefundReceiptModal';
 import { formatIndianDate, formatCycleLabel } from '../../utils/dateCycleUtils';
 import { formatPaymentModeSummary, getPaymentModeLabel, isSplitPayment } from '../../utils/paymentModeUtils';
 
 export default function PaymentDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { success, error } = useToast();
-  const { isAdmin } = useAuth();
+  const { error } = useToast();
 
   const [payment, setPayment] = useState(null);
   const [allocPage, setAllocPage] = useState(1);
@@ -38,8 +33,6 @@ export default function PaymentDetailPage() {
 
   // Modals
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
-  const [refundModalOpen, setRefundModalOpen] = useState(false);
-  const [refundReceiptToShow, setRefundReceiptToShow] = useState(null);
 
   const loadPayment = useCallback(async () => {
     setLoading(true);
@@ -126,17 +119,6 @@ export default function PaymentDetailPage() {
           >
             Print Receipt Slip
           </Button>
-
-          {isAdmin && isActive && (
-            <Button
-              variant="orange"
-              icon={RotateCcw}
-              onClick={() => setRefundModalOpen(true)}
-              size="sm"
-            >
-              Issue Refund
-            </Button>
-          )}
         </div>
       </div>
 
@@ -368,33 +350,6 @@ export default function PaymentDetailPage() {
         isOpen={receiptModalOpen}
         onClose={() => setReceiptModalOpen(false)}
         receipt={payment}
-      />
-
-      {/* Issue Refund Modal */}
-      <IssueRefundModal
-        isOpen={refundModalOpen}
-        onClose={() => setRefundModalOpen(false)}
-        admission={{
-          id: payment.admission_id,
-          admission_number: payment.admission_number,
-          student_name_snapshot: payment.student_name,
-          amount_paid: payment.amount,
-          balance_due: 0,
-          total_payable: payment.amount,
-        }}
-        payment={payment}
-        onSuccess={(refundReceipt) => {
-          setRefundModalOpen(false);
-          setRefundReceiptToShow(refundReceipt);
-          loadPayment();
-        }}
-      />
-
-      {/* Printable Refund Voucher Modal */}
-      <RefundReceiptModal
-        isOpen={!!refundReceiptToShow}
-        onClose={() => setRefundReceiptToShow(null)}
-        refund={refundReceiptToShow}
       />
     </div>
   );
