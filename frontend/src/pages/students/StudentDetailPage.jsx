@@ -52,6 +52,7 @@ import PaginationBar from '../../components/common/PaginationBar';
 import { studentApi, admissionApi, paymentApi, remindersApi } from '../../services/allApis';
 import { useToast } from '../../context/ToastContext';
 import { compressImage } from '../../utils/imageCompressor';
+import { useProtectedImageSrc } from '../../utils/protectedImage';
 import { useAuth } from '../../context/AuthContext';
 import { WhatsAppIcon } from '../../utils/whatsappHelpers';
 import QuickPaymentModal from '../../components/modals/QuickPaymentModal';
@@ -181,7 +182,16 @@ export default function StudentDetailPage() {
   const [loading, setLoading] = useState(true);
   const [accessDenied, setAccessDenied] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [photoImgError, setPhotoImgError] = useState(false);
   const [demos, setDemos] = useState([]);
+
+  const { resolvedSrc: resolvedPhotoSrc, failed: photoFailed } = useProtectedImageSrc(
+    !isTeacher ? student?.photo_url : null
+  );
+  const hasViewablePhoto = Boolean(
+    !isTeacher && student?.photo_url && resolvedPhotoSrc && !photoFailed && !photoImgError
+  );
   const [demosPage, setDemosPage] = useState(1);
   const [demosTotal, setDemosTotal] = useState(0);
   const [demosTotalPages, setDemosTotalPages] = useState(1);
@@ -504,6 +514,11 @@ export default function StudentDetailPage() {
       fetchTransactionsData(txnPage, txnPageSize, txnSearch, txnModeFilter, txnTypeFilter);
     }
   }, [id, txnPage, txnPageSize, txnModeFilter, txnTypeFilter, isTeacher]);
+
+  useEffect(() => {
+    setPhotoImgError(false);
+    setPhotoModalOpen(false);
+  }, [resolvedPhotoSrc]);
 
   useEffect(() => {
     if (!isTeacher) {
@@ -889,12 +904,29 @@ export default function StudentDetailPage() {
 
             {/* Student Profile Picture with Direct Upload (< 20 KB) */}
             <div className="relative group shrink-0">
-              <Avatar
-                src={student.photo_url}
-                name={student.name}
-                size="lg"
-                status={student.status}
-              />
+              {hasViewablePhoto ? (
+                <button
+                  type="button"
+                  onClick={() => setPhotoModalOpen(true)}
+                  className="inline-flex p-0 border-0 bg-transparent rounded-full leading-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-odoo-500"
+                  title="View full-size profile photo"
+                  aria-label={`View full-size profile photo of ${student.name}`}
+                >
+                  <Avatar
+                    src={student.photo_url}
+                    name={student.name}
+                    size="lg"
+                    status={student.status}
+                  />
+                </button>
+              ) : (
+                <Avatar
+                  src={student.photo_url}
+                  name={student.name}
+                  size="lg"
+                  status={student.status}
+                />
+              )}
               {!isTeacher && (
                 <label
                   className="absolute -bottom-1 -right-1 p-1 bg-white border border-slate-300 rounded-full shadow-xs cursor-pointer hover:bg-purple-50 hover:border-odoo-400 transition"
@@ -3830,6 +3862,29 @@ export default function StudentDetailPage() {
         onClose={() => setDemoPassToShow(null)}
         enquiry={demoPassToShow}
       />
+
+      {/* Full-Size Student Profile Photo Modal */}
+      {hasViewablePhoto && (
+        <Modal
+          isOpen={photoModalOpen}
+          onClose={() => setPhotoModalOpen(false)}
+          title={student.name}
+          subtitle={student.student_code ? `Profile Photo • ${student.student_code}` : 'Profile Photo'}
+          maxWidth="max-w-md"
+        >
+          <div className="flex items-center justify-center bg-slate-50 rounded-lg border border-slate-200 p-2 sm:p-4">
+            <img
+              src={resolvedPhotoSrc}
+              alt={student.name}
+              onError={() => {
+                setPhotoImgError(true);
+                setPhotoModalOpen(false);
+              }}
+              className="w-full max-h-[70vh] object-contain rounded-lg"
+            />
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
