@@ -2068,15 +2068,23 @@ export default function TeacherDetailPage() {
                           </td>
                           <td className="py-2.5 px-3 text-center font-mono">
                             {s.absent_days_count != null ? (
-                              <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                                  s.absent_days_count > 0
-                                    ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                                    : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                }`}
-                              >
-                                {s.absent_days_count} {s.absent_days_count === 1 ? 'day' : 'days'}
-                              </span>
+                              <div className="flex flex-col items-center gap-0.5">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                    (s.absent_days_count + (s.leave_days_count ?? 0)) > 0
+                                      ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                                      : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                  }`}
+                                >
+                                  {s.absent_days_count} {s.absent_days_count === 1 ? 'day' : 'days'}
+                                  {(s.leave_days_count ?? 0) > 0 ? ` + ${s.leave_days_count} lv` : ''}
+                                </span>
+                                {(s.paid_leave_days_count ?? 0) > 0 && (
+                                  <span className="text-[10px] text-sky-700 font-medium">
+                                    {s.paid_leave_days_count} paid lv
+                                  </span>
+                                )}
+                              </div>
                             ) : (
                               <span className="text-slate-400 text-[11px]">—</span>
                             )}

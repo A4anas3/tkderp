@@ -166,6 +166,52 @@ def get_days_in_month(month_year: str) -> int:
     except Exception:
         return 30
 
+ATTENDANCE_MARKED_STATUSES = ("ABSENT", "PAID_LEAVE", "LEAVE")
+ATTENDANCE_STATUS_ALIASES = {
+    "PRESENT": "PRESENT",
+    "ABSENT": "ABSENT",
+    "PAID_LEAVE": "PAID_LEAVE",
+    "PAID LEAVE": "PAID_LEAVE",
+    "LEAVE": "LEAVE",
+    "UNPAID_LEAVE": "LEAVE",
+    "UNPAID LEAVE": "LEAVE",
+}
+ATTENDANCE_MARKED_AUDIT_ACTIONS = {
+    "ABSENT": "TEACHER_ABSENT_MARKED",
+    "PAID_LEAVE": "TEACHER_PAID_LEAVE_MARKED",
+    "LEAVE": "TEACHER_LEAVE_MARKED",
+}
+
+
+def normalize_attendance_status(raw_status: Optional[str]) -> Optional[str]:
+    """Normalize incoming attendance status label to canonical code or None."""
+    if raw_status is None:
+        return None
+    cleaned = raw_status.strip().upper().replace("-", "_")
+    if not cleaned:
+        return None
+    normalized = ATTENDANCE_STATUS_ALIASES.get(cleaned) or ATTENDANCE_STATUS_ALIASES.get(cleaned.replace("_", " "))
+    if not normalized:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid attendance status '{raw_status}'. Allowed: ABSENT, PAID_LEAVE, LEAVE, PRESENT.",
+        )
+    return normalized
+
+
+def _group_attendance_dates_by_status(records) -> dict[str, list[date]]:
+    """Group attendance records' dates by canonical status."""
+    grouped: dict[str, list[date]] = {s: [] for s in ATTENDANCE_MARKED_STATUSES}
+    for rec in records:
+        st = (getattr(rec, "status", None) or "ABSENT").strip().upper()
+        if st not in grouped:
+            st = "ABSENT"
+        grouped[st].append(rec.date)
+    for st in grouped:
+        grouped[st].sort()
+    return grouped
+
+
 @router.get("/attendance", response_model=Union[PageResponse[TeacherAttendanceMonthlySummary], List[TeacherAttendanceMonthlySummary]])
 async def list_teacher_attendance_monthly(
     month_year: Optional[str] = Query(None),
@@ -176,8 +222,8 @@ async def list_teacher_attendance_monthly(
     user = Depends(require_cashier_or_admin)
 ):
     """
-    Returns monthly attendance summary (total absent days / holidays) for all teachers or a specific teacher.
-    Only absent days are marked in storage; unrecorded days count as present.
+    Returns monthly attendance summary (absent, paid leave, unpaid leave, and present days) for all teachers or a specific teacher.
+    Unrecorded days count as present.
     Days in month and present days are calculated from the real calendar for the given month and year.
     """
     m_year = (month_year or date.today().strftime("%Y-%m")).strip()
@@ -200,15 +246,20 @@ async def list_teacher_attendance_monthly(
         att_query = att_query.where(TeacherAttendance.teacher_id == teacher_id)
     att_records = (await db.execute(att_query)).scalars().all()
     
-    teacher_absent_map = defaultdict(list)
+    teacher_records_map = defaultdict(list)
     for rec in att_records:
-        teacher_absent_map[rec.teacher_id].append(rec.date)
+        teacher_records_map[rec.teacher_id].append(rec)
         
     summary_list = []
     for t in teachers:
-        abs_dates = sorted(teacher_absent_map.get(t.id, []))
+        grouped = _group_attendance_dates_by_status(teacher_records_map.get(t.id, []))
+        abs_dates = grouped["ABSENT"]
+        paid_leave_dates = grouped["PAID_LEAVE"]
+        leave_dates = grouped["LEAVE"]
         abs_cnt = len(abs_dates)
-        pres_cnt = max(0, days_in_m - abs_cnt)
+        paid_leave_cnt = len(paid_leave_dates)
+        leave_cnt = len(leave_dates)
+        pres_cnt = max(0, days_in_m - (abs_cnt + paid_leave_cnt + leave_cnt))
         summary_list.append(
             TeacherAttendanceMonthlySummary(
                 teacher_id=t.id,
@@ -219,10 +270,16 @@ async def list_teacher_attendance_monthly(
                 status=t.status,
                 month_year=m_year,
                 absent_days_count=abs_cnt,
+                paid_leave_days_count=paid_leave_cnt,
+                leave_days_count=leave_cnt,
                 present_days_count=pres_cnt,
                 days_in_month=days_in_m,
                 absent_dates=abs_dates,
-                absent_days=[d.isoformat() for d in abs_dates]
+                absent_days=[d.isoformat() for d in abs_dates],
+                paid_leave_dates=paid_leave_dates,
+                paid_leave_days=[d.isoformat() for d in paid_leave_dates],
+                leave_dates=leave_dates,
+                leave_days=[d.isoformat() for d in leave_dates],
             )
         )
 
@@ -1782,11 +1839,18 @@ async def get_teacher_attendance_detail(
         .order_by(TeacherAttendance.date.asc())
     )).all()
     
-    abs_dates = [r.date for r, _ in rows]
-    abs_days = [r.date.isoformat() for r, _ in rows]
+    grouped = _group_attendance_dates_by_status([r for r, _ in rows])
+    abs_dates = grouped["ABSENT"]
+    abs_days = [d.isoformat() for d in abs_dates]
+    paid_leave_dates = grouped["PAID_LEAVE"]
+    paid_leave_days = [d.isoformat() for d in paid_leave_dates]
+    leave_dates = grouped["LEAVE"]
+    leave_days = [d.isoformat() for d in leave_dates]
     days_in_m = get_days_in_month(m_year)
     abs_cnt = len(abs_dates)
-    pres_cnt = max(0, days_in_m - abs_cnt)
+    paid_leave_cnt = len(paid_leave_dates)
+    leave_cnt = len(leave_dates)
+    pres_cnt = max(0, days_in_m - (abs_cnt + paid_leave_cnt + leave_cnt))
     
     resp = TeacherMonthlyAttendanceResponse(
         teacher_id=teacher.id,
@@ -1794,16 +1858,22 @@ async def get_teacher_attendance_detail(
         teacher_code=teacher.teacher_code,
         month_year=m_year,
         absent_days_count=abs_cnt,
+        paid_leave_days_count=paid_leave_cnt,
+        leave_days_count=leave_cnt,
         present_days_count=pres_cnt,
         days_in_month=days_in_m,
         absent_dates=abs_dates,
         absent_days=abs_days,
+        paid_leave_dates=paid_leave_dates,
+        paid_leave_days=paid_leave_days,
+        leave_dates=leave_dates,
+        leave_days=leave_days,
         records=[
             TeacherAttendanceRecordResponse(
                 id=r.id,
                 date=r.date,
                 month_year=r.month_year,
-                status=r.status,
+                status=(r.status or "ABSENT").strip().upper(),
                 reason=r.reason,
                 created_by=r.created_by,
                 marked_by=(marked_user.full_name or marked_user.email) if marked_user else None,
@@ -1827,6 +1897,8 @@ async def toggle_teacher_absent_day(
         raise HTTPException(status_code=404, detail="Teacher not found")
         
     m_year = payload.date.strftime("%Y-%m")
+    target_status = normalize_attendance_status(payload.status)
+    clean_reason = payload.reason.strip() if payload.reason and payload.reason.strip() else None
     
     existing = (await db.execute(
         select(TeacherAttendance)
@@ -1839,32 +1911,61 @@ async def toggle_teacher_absent_day(
 
     if existing:
         existing_id = existing.id
+        prev_status = (existing.status or "ABSENT").strip().upper()
         prev_reason = existing.reason
-        await db.delete(existing)
-        db.add(AuditLog(
-            user_id=actor_id,
-            action="TEACHER_ABSENT_CLEARED",
-            entity_type="TEACHER_ATTENDANCE",
-            entity_id=existing_id,
-            details=json.dumps({
-                "teacher_id": str(teacher.id),
-                "teacher_code": teacher.teacher_code,
-                "teacher_name": teacher.name,
-                "date": payload.date.isoformat(),
-                "month_year": m_year,
-                "status": "PRESENT",
-                "previous_reason": prev_reason,
-                "marked_by": actor_name,
-                "marked_by_employee_id": actor_emp_id,
-            })
-        ))
+
+        if target_status is None or target_status == "PRESENT":
+            await db.delete(existing)
+            db.add(AuditLog(
+                user_id=actor_id,
+                action="TEACHER_ABSENT_CLEARED",
+                entity_type="TEACHER_ATTENDANCE",
+                entity_id=existing_id,
+                details=json.dumps({
+                    "teacher_id": str(teacher.id),
+                    "teacher_code": teacher.teacher_code,
+                    "teacher_name": teacher.name,
+                    "date": payload.date.isoformat(),
+                    "month_year": m_year,
+                    "status": "PRESENT",
+                    "previous_status": prev_status,
+                    "previous_reason": prev_reason,
+                    "marked_by": actor_name,
+                    "marked_by_employee_id": actor_emp_id,
+                })
+            ))
+        else:
+            existing.status = target_status
+            existing.reason = clean_reason
+            existing.created_by = actor_id
+            db.add(AuditLog(
+                user_id=actor_id,
+                action=ATTENDANCE_MARKED_AUDIT_ACTIONS[target_status],
+                entity_type="TEACHER_ATTENDANCE",
+                entity_id=existing_id,
+                details=json.dumps({
+                    "teacher_id": str(teacher.id),
+                    "teacher_code": teacher.teacher_code,
+                    "teacher_name": teacher.name,
+                    "date": payload.date.isoformat(),
+                    "month_year": m_year,
+                    "status": target_status,
+                    "previous_status": prev_status,
+                    "reason": clean_reason,
+                    "previous_reason": prev_reason,
+                    "marked_by": actor_name,
+                    "marked_by_employee_id": actor_emp_id,
+                })
+            ))
     else:
-        clean_reason = payload.reason.strip() if payload.reason and payload.reason.strip() else None
+        if target_status == "PRESENT":
+            return await get_teacher_attendance_detail(teacher_id=teacher_id, month_year=m_year, db=db, user=user)
+        mark_status = target_status or "ABSENT"
         new_rec = TeacherAttendance(
             teacher_id=teacher_id,
             date=payload.date,
             month_year=m_year,
-            status="ABSENT",
+            status=mark_status,
             reason=clean_reason,
             created_by=actor_id
         )
@@ -1872,7 +1973,7 @@ async def toggle_teacher_absent_day(
         await db.flush()
         db.add(AuditLog(
             user_id=actor_id,
-            action="TEACHER_ABSENT_MARKED",
+            action=ATTENDANCE_MARKED_AUDIT_ACTIONS[mark_status],
             entity_type="TEACHER_ATTENDANCE",
             entity_id=new_rec.id,
             details=json.dumps({
@@ -1881,7 +1982,7 @@ async def toggle_teacher_absent_day(
                 "teacher_name": teacher.name,
                 "date": payload.date.isoformat(),
                 "month_year": m_year,
-                "status": "ABSENT",
+                "status": mark_status,
                 "reason": clean_reason,
                 "marked_by": actor_name,
                 "marked_by_employee_id": actor_emp_id,
@@ -1904,30 +2005,59 @@ async def bulk_set_teacher_attendance(
         raise HTTPException(status_code=404, detail="Teacher not found")
         
     m_year = payload.month_year.strip()
+
+    statuses_to_replace = {"ABSENT"}
+    if payload.paid_leave_dates is not None:
+        statuses_to_replace.add("PAID_LEAVE")
+    if payload.leave_dates is not None:
+        statuses_to_replace.add("LEAVE")
     
     existing_records = (await db.execute(
         select(TeacherAttendance)
         .where(TeacherAttendance.teacher_id == teacher_id, TeacherAttendance.month_year == m_year)
     )).scalars().all()
-    removed_count = len(existing_records)
+    removed_count = 0
+    preserved_by_date: dict[date, TeacherAttendance] = {}
     for er in existing_records:
-        await db.delete(er)
-        
+        er_status = (er.status or "ABSENT").strip().upper()
+        if er_status in statuses_to_replace:
+            await db.delete(er)
+            removed_count += 1
+        else:
+            preserved_by_date[er.date] = er
+
+    await db.flush()
+
+    target_by_date: dict[date, str] = {}
+    if payload.paid_leave_dates is not None:
+        for d in payload.paid_leave_dates:
+            if d.strftime("%Y-%m") == m_year:
+                target_by_date[d] = "PAID_LEAVE"
+    if payload.leave_dates is not None:
+        for d in payload.leave_dates:
+            if d.strftime("%Y-%m") == m_year:
+                target_by_date[d] = "LEAVE"
     input_dates = payload.absent_dates or payload.absent_days or []
-    unique_dates = sorted(set(input_dates))
+    for d in input_dates:
+        if d.strftime("%Y-%m") == m_year:
+            target_by_date[d] = "ABSENT"
+
+    actor_id = user.id if hasattr(user, 'id') else None
     added_count = 0
-    for d in unique_dates:
-        if d.strftime("%Y-%m") != m_year:
-            continue
-        new_rec = TeacherAttendance(
-            teacher_id=teacher_id,
-            date=d,
-            month_year=m_year,
-            status="ABSENT",
-            reason=payload.reason,
-            created_by=user.id if hasattr(user, 'id') else None
-        )
-        db.add(new_rec)
+    for d, st in sorted(target_by_date.items()):
+        if d in preserved_by_date:
+            preserved_by_date[d].status = st
+            preserved_by_date[d].reason = payload.reason
+            preserved_by_date[d].created_by = actor_id
+        else:
+            db.add(TeacherAttendance(
+                teacher_id=teacher_id,
+                date=d,
+                month_year=m_year,
+                status=st,
+                reason=payload.reason,
+                created_by=actor_id
+            ))
         added_count += 1
         
     await db.commit()
@@ -1979,11 +2109,17 @@ async def get_teacher_salary_history(
 
     resp = []
     for r in records:
-        cnt_res = await db.execute(
-            select(func.count(TeacherAttendance.id))
-            .where(TeacherAttendance.teacher_id == teacher.id, TeacherAttendance.month_year == r.month_year)
-        )
-        abs_cnt = cnt_res.scalar() or 0
+        att_rows = (
+            await db.execute(
+                select(TeacherAttendance.status, func.count(TeacherAttendance.id))
+                .where(TeacherAttendance.teacher_id == teacher.id, TeacherAttendance.month_year == r.month_year)
+                .group_by(TeacherAttendance.status)
+            )
+        ).all()
+        counts = {"ABSENT": 0, "PAID_LEAVE": 0, "LEAVE": 0}
+        for st, cnt in att_rows:
+            key = (st or "ABSENT").strip().upper()
+            counts[key if key in counts else "ABSENT"] += int(cnt or 0)
         resp.append(
             SalaryRecordResponse(
                 id=r.id,
@@ -1998,7 +2134,9 @@ async def get_teacher_salary_history(
                 payment_date=r.payment_date,
                 payment_mode=r.payment_mode,
                 notes=r.notes,
-                absent_days_count=abs_cnt,
+                absent_days_count=counts["ABSENT"],
+                paid_leave_days_count=counts["PAID_LEAVE"],
+                leave_days_count=counts["LEAVE"],
                 base_salary=r.base_salary,
                 holidays_count=r.holidays_count or 0
             )

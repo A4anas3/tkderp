@@ -44,7 +44,7 @@ class TeacherAttendance(BaseModel):
     teacher_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("teachers.id", ondelete="CASCADE"), nullable=False, index=True)
     date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     month_year: Mapped[str] = mapped_column(String(7), nullable=False, index=True) # e.g. "2026-11"
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="ABSENT", server_default="ABSENT") # ABSENT
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="ABSENT", server_default="ABSENT") # ABSENT, PAID_LEAVE, LEAVE
     reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 

@@ -263,6 +263,27 @@ async def create_expense(
         added_by=expense.added_by
     )
 
+async def _get_teacher_attendance_counts(
+    db: AsyncSession, teacher_id: uuid.UUID, month_year: str
+) -> tuple[int, int, int]:
+    """Return (absent_count, paid_leave_count, leave_count) for a teacher and month."""
+    rows = (
+        await db.execute(
+            select(TeacherAttendance.status, func.count(TeacherAttendance.id))
+            .where(
+                TeacherAttendance.teacher_id == teacher_id,
+                TeacherAttendance.month_year == month_year,
+            )
+            .group_by(TeacherAttendance.status)
+        )
+    ).all()
+    counts = {"ABSENT": 0, "PAID_LEAVE": 0, "LEAVE": 0}
+    for st, cnt in rows:
+        key = (st or "ABSENT").strip().upper()
+        counts[key if key in counts else "ABSENT"] += int(cnt or 0)
+    return counts["ABSENT"], counts["PAID_LEAVE"], counts["LEAVE"]
+
+
 # --- Salary Records ---
 @router.get("/salaries/filters", response_model=SalaryFilterOptionsResponse)
 async def get_salary_filter_options(
@@ -417,18 +438,15 @@ async def list_salary_records(
         if tid:
             pairs.add((tid, s.month_year))
 
-    absent_map = {}
+    attendance_map = {}
     for tid, my in pairs:
-        cnt_res = await db.execute(
-            select(func.count(TeacherAttendance.id))
-            .where(TeacherAttendance.teacher_id == tid, TeacherAttendance.month_year == my)
-        )
-        absent_map[(tid, my)] = cnt_res.scalar() or 0
+        attendance_map[(tid, my)] = await _get_teacher_attendance_counts(db, tid, my)
 
     response_items = []
     for s in items:
         tid = s.employee_id or teacher_name_to_id.get(s.employee_name_snapshot.lower().strip())
-        abs_count = absent_map.get((tid, s.month_year)) if tid else None
+        counts = attendance_map.get((tid, s.month_year)) if tid else None
+        abs_count, paid_leave_count, leave_count = counts if counts else (None, None, None)
         response_items.append(
             SalaryRecordResponse(
                 id=s.id,
@@ -444,6 +462,8 @@ async def list_salary_records(
                 payment_mode=s.payment_mode,
                 notes=s.notes,
                 absent_days_count=abs_count,
+                paid_leave_days_count=paid_leave_count,
+                leave_days_count=leave_count,
                 base_salary=s.base_salary,
                 holidays_count=s.holidays_count or 0
             )
@@ -493,16 +513,14 @@ async def create_salary_record(
     await invalidate_expense_and_salary_cache()
 
     abs_count = None
+    paid_leave_count = None
+    leave_count = None
     tid = record.employee_id
     if not tid and record.employee_type == "TEACHER":
         t_res = await db.execute(select(Teacher.id).where(Teacher.name.ilike(record.employee_name_snapshot.strip())))
         tid = t_res.scalar_one_or_none()
     if tid:
-        cnt_res = await db.execute(
-            select(func.count(TeacherAttendance.id))
-            .where(TeacherAttendance.teacher_id == tid, TeacherAttendance.month_year == record.month_year)
-        )
-        abs_count = cnt_res.scalar() or 0
+        abs_count, paid_leave_count, leave_count = await _get_teacher_attendance_counts(db, tid, record.month_year)
 
     record_id_val = record.id
     teacher_id_val = str(tid) if tid else (str(record.employee_id) if record.employee_id else None)
@@ -522,6 +540,8 @@ async def create_salary_record(
         payment_mode=record.payment_mode,
         notes=record.notes,
         absent_days_count=abs_count,
+        paid_leave_days_count=paid_leave_count,
+        leave_days_count=leave_count,
         base_salary=record.base_salary,
         holidays_count=record.holidays_count or 0
     )
@@ -597,16 +617,14 @@ async def pay_salary(
     await invalidate_expense_and_salary_cache()
 
     abs_count = None
+    paid_leave_count = None
+    leave_count = None
     tid = record.employee_id
     if not tid and record.employee_type == "TEACHER":
         t_res = await db.execute(select(Teacher.id).where(Teacher.name.ilike(record.employee_name_snapshot.strip())))
         tid = t_res.scalar_one_or_none()
     if tid:
-        cnt_res = await db.execute(
-            select(func.count(TeacherAttendance.id))
-            .where(TeacherAttendance.teacher_id == tid, TeacherAttendance.month_year == record.month_year)
-        )
-        abs_count = cnt_res.scalar() or 0
+        abs_count, paid_leave_count, leave_count = await _get_teacher_attendance_counts(db, tid, record.month_year)
 
     return SalaryRecordResponse(
         id=record.id,
@@ -622,6 +640,8 @@ async def pay_salary(
         payment_mode=record.payment_mode,
         notes=record.notes,
         absent_days_count=abs_count,
+        paid_leave_days_count=paid_leave_count,
+        leave_days_count=leave_count,
         base_salary=record.base_salary,
         holidays_count=record.holidays_count or 0
     )
@@ -669,12 +689,10 @@ async def get_salary_slip(
 
     tid = record.employee_id or (teacher.id if teacher else None)
     abs_count: Optional[int] = None
+    paid_leave_count: Optional[int] = None
+    leave_count: Optional[int] = None
     if tid:
-        cnt_res = await db.execute(
-            select(func.count(TeacherAttendance.id))
-            .where(TeacherAttendance.teacher_id == tid, TeacherAttendance.month_year == record.month_year)
-        )
-        abs_count = cnt_res.scalar() or 0
+        abs_count, paid_leave_count, leave_count = await _get_teacher_attendance_counts(db, tid, record.month_year)
 
     disbursed_by: Optional[str] = None
     audit_res = await db.execute(
@@ -713,6 +731,8 @@ async def get_salary_slip(
         due_date=record.due_date,
         status=record.status,
         absent_days_count=abs_count,
+        paid_leave_days_count=paid_leave_count,
+        leave_days_count=leave_count,
         holidays_count=record.holidays_count or 0,
         calendar_days=calendar_days,
         notes=record.notes,

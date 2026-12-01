@@ -337,12 +337,15 @@ class TeacherCollectionsResponse(BaseModel):
 # Teacher Attendance Schemas
 class TeacherAttendanceToggle(BaseModel):
     date: date
+    status: Optional[str] = None # ABSENT, PAID_LEAVE, LEAVE (or PRESENT to clear)
     reason: Optional[str] = None
 
 class TeacherAttendanceBulkUpdate(BaseModel):
     month_year: str = Field(..., pattern=r"^\d{4}-\d{2}$") # e.g. 2026-11
     absent_dates: List[date] = []
     absent_days: Optional[List[date]] = None
+    paid_leave_dates: Optional[List[date]] = None
+    leave_dates: Optional[List[date]] = None
     reason: Optional[str] = None
 
 class TeacherAttendanceRecordResponse(BaseModel):
@@ -367,10 +370,16 @@ class TeacherAttendanceMonthlySummary(BaseModel):
     status: str = "ACTIVE"
     month_year: str
     absent_days_count: int
+    paid_leave_days_count: int = 0
+    leave_days_count: int = 0
     present_days_count: int = 30
     days_in_month: int = 30
     absent_dates: List[date] = []
     absent_days: List[str] = []
+    paid_leave_dates: List[date] = []
+    paid_leave_days: List[str] = []
+    leave_dates: List[date] = []
+    leave_days: List[str] = []
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -380,10 +389,16 @@ class TeacherMonthlyAttendanceResponse(BaseModel):
     teacher_code: str
     month_year: str
     absent_days_count: int
+    paid_leave_days_count: int = 0
+    leave_days_count: int = 0
     present_days_count: int = 30
     days_in_month: int = 30
     absent_dates: List[date] = []
     absent_days: List[str] = []
+    paid_leave_dates: List[date] = []
+    paid_leave_days: List[str] = []
+    leave_dates: List[date] = []
+    leave_days: List[str] = []
     records: List[TeacherAttendanceRecordResponse] = []
 
     model_config = ConfigDict(from_attributes=True)

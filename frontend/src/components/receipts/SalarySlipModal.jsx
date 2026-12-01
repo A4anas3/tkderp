@@ -70,6 +70,8 @@ export default function SalarySlipModal({ isOpen, onClose, slip, salary }) {
     data.employee_type === 'TEACHER' ||
     (data.absent_days_count !== null && data.absent_days_count !== undefined);
   const absentDays = Number(data.absent_days_count ?? 0);
+  const paidLeaveDays = Number(data.paid_leave_days_count ?? 0);
+  const leaveDays = Number(data.leave_days_count ?? 0);
   const holidaysCount = Number(data.holidays_count ?? 0);
   const calendarDays = Number(data.calendar_days || 30);
 
@@ -195,7 +197,11 @@ export default function SalarySlipModal({ isOpen, onClose, slip, salary }) {
             {showAbsentRow && (
               <>
                 {' '}
-                • {absentDays} {absentDays === 1 ? 'Absent Day' : 'Absent Days'}
+                • {absentDays} Absent
+                {' '}
+                • {paidLeaveDays} Paid Leave
+                {' '}
+                • {leaveDays} Unpaid Leave
                 {holidaysCount > 0 ? ` • ${holidaysCount} Paid Holiday${holidaysCount === 1 ? '' : 's'}` : ''}
               </>
             )}
@@ -231,11 +237,12 @@ export default function SalarySlipModal({ isOpen, onClose, slip, salary }) {
                 {showAbsentRow && (
                   <tr>
                     <td className="p-2 border-r border-slate-200 text-slate-700">
-                      Absent Days Recorded ({calendarDays}-day calendar month)
+                      Attendance Breakup ({calendarDays}-day calendar month): {absentDays} Absent, {paidLeaveDays} Paid Leave, {leaveDays} Unpaid Leave
                       {holidaysCount > 0 ? ` • ${holidaysCount} Paid Holiday${holidaysCount === 1 ? '' : 's'}` : ''}
                     </td>
                     <td className="p-2 text-right font-mono font-bold text-black">
-                      {absentDays} {absentDays === 1 ? 'day' : 'days'}
+                      {absentDays + leaveDays} unpaid {(absentDays + leaveDays) === 1 ? 'day' : 'days'}
+                      {paidLeaveDays > 0 ? ` • ${paidLeaveDays} paid leave` : ''}
                     </td>
                   </tr>
                 )}

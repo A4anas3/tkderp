@@ -161,36 +161,65 @@ export default function TeacherAttendancePage() {
   });
 
   // Callback when attendance toggled in calendar
-  const handleAttendanceChange = useCallback((newAbsentCount, newPresentCount, realDays, targetTeacherId) => {
-    setAttendanceSummary((prev) => {
+  const handleAttendanceChange = useCallback(
+    (newAbsentCount, newPresentCount, realDays, targetTeacherId, countsObj = null) => {
       const tId = targetTeacherId || selectedTeacherId;
-      if (!tId) return prev;
+      if (!tId) return;
       const dCount = realDays || daysInMonth;
-      const pCount = typeof newPresentCount === 'number' ? newPresentCount : Math.max(0, dCount - newAbsentCount);
-      const exists = prev.some((item) => item.teacher_id === tId);
-      if (exists) {
-        return prev.map((item) =>
+      const paidLvCount = countsObj?.paid_leave_days_count ?? 0;
+      const lvCount = countsObj?.leave_days_count ?? 0;
+      const pCount =
+        typeof newPresentCount === 'number'
+          ? newPresentCount
+          : Math.max(0, dCount - (newAbsentCount + paidLvCount + lvCount));
+
+      const patchList = (prev) => {
+        const exists = prev.some((item) => item.teacher_id === tId);
+        if (exists) {
+          return prev.map((item) =>
+            item.teacher_id === tId
+              ? {
+                  ...item,
+                  absent_days_count: newAbsentCount,
+                  paid_leave_days_count: countsObj ? paidLvCount : (item.paid_leave_days_count ?? 0),
+                  leave_days_count: countsObj ? lvCount : (item.leave_days_count ?? 0),
+                  present_days_count: pCount,
+                  days_in_month: dCount,
+                }
+              : item
+          );
+        }
+        return [
+          ...prev,
+          {
+            teacher_id: tId,
+            absent_days_count: newAbsentCount,
+            paid_leave_days_count: paidLvCount,
+            leave_days_count: lvCount,
+            present_days_count: pCount,
+            days_in_month: dCount,
+          },
+        ];
+      };
+
+      setAttendanceSummary(patchList);
+      setSummaryItems((prev) =>
+        prev.map((item) =>
           item.teacher_id === tId
             ? {
                 ...item,
                 absent_days_count: newAbsentCount,
+                paid_leave_days_count: countsObj ? paidLvCount : (item.paid_leave_days_count ?? 0),
+                leave_days_count: countsObj ? lvCount : (item.leave_days_count ?? 0),
                 present_days_count: pCount,
                 days_in_month: dCount,
               }
             : item
-        );
-      }
-      return [
-        ...prev,
-        {
-          teacher_id: tId,
-          absent_days_count: newAbsentCount,
-          present_days_count: pCount,
-          days_in_month: dCount,
-        },
-      ];
-    });
-  }, [selectedTeacherId, daysInMonth]);
+        )
+      );
+    },
+    [selectedTeacherId, daysInMonth]
+  );
 
   return (
     <div className="space-y-4">
@@ -205,7 +234,7 @@ export default function TeacherAttendancePage() {
               Teacher Attendance
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Monthly absent marking per teacher • Days not marked absent automatically count as present
+              Monthly attendance per teacher • Mark Absent, Paid Leave, or Leave (unmarked days count as Present)
             </p>
           </div>
         </div>
@@ -313,7 +342,10 @@ export default function TeacherAttendancePage() {
               {filteredTeachers.map((t) => {
                 const isSelected = t.id === selectedTeacherId;
                 const info = summaryMap.get(t.id);
-                const absentCount = info ? info.absent_days_count : 0;
+                const absentCount = info ? (info.absent_days_count ?? 0) : 0;
+                const paidLeaveCount = info ? (info.paid_leave_days_count ?? 0) : 0;
+                const leaveCount = info ? (info.leave_days_count ?? 0) : 0;
+                const unpaidCount = absentCount + leaveCount;
 
                 return (
                   <button
@@ -340,16 +372,23 @@ export default function TeacherAttendancePage() {
                       </p>
                     </div>
 
-                    <span
-                      className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        absentCount > 0
-                          ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                          : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                      }`}
-                      title={`${absentCount} holidays / absent days in ${monthLabel}`}
-                    >
-                      {absentCount} {absentCount === 1 ? 'absent' : 'absent'}
-                    </span>
+                    <div className="shrink-0 flex flex-col items-end gap-0.5">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          unpaidCount > 0
+                            ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                            : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        }`}
+                        title={`${absentCount} absent, ${leaveCount} unpaid leave, ${paidLeaveCount} paid leave in ${monthLabel}`}
+                      >
+                        {unpaidCount > 0 ? `${unpaidCount} unpaid` : '0 absent'}
+                      </span>
+                      {paidLeaveCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                          {paidLeaveCount} paid lv
+                        </span>
+                      )}
+                    </div>
                   </button>
                 );
               })}
@@ -418,7 +457,9 @@ export default function TeacherAttendancePage() {
                   <th className="py-2.5 px-4">Faculty Member</th>
                   <th className="py-2.5 px-4">Specialization</th>
                   <th className="py-2.5 px-4">Contact</th>
-                  <th className="py-2.5 px-4 text-center">Absent Days (Holidays)</th>
+                  <th className="py-2.5 px-4 text-center">Absent</th>
+                  <th className="py-2.5 px-4 text-center">Paid Leave</th>
+                  <th className="py-2.5 px-4 text-center">Leave (Unpaid)</th>
                   <th className="py-2.5 px-4 text-center">Present Days</th>
                   <th className="py-2.5 px-4 text-right">Actions</th>
                 </tr>
@@ -426,10 +467,12 @@ export default function TeacherAttendancePage() {
               <tbody className="divide-y divide-slate-100">
                 {summaryItems.map((info) => {
                   const absentCount = info ? (info.absent_days_count ?? 0) : 0;
+                  const paidLeaveCount = info ? (info.paid_leave_days_count ?? 0) : 0;
+                  const leaveCount = info ? (info.leave_days_count ?? 0) : 0;
                   const rowDaysInMonth = (info && info.days_in_month) || daysInMonth;
                   const presentCount = info && typeof info.present_days_count === 'number'
                     ? info.present_days_count
-                    : Math.max(0, rowDaysInMonth - absentCount);
+                    : Math.max(0, rowDaysInMonth - (absentCount + paidLeaveCount + leaveCount));
 
                   return (
                     <tr key={info.teacher_id} className="hover:bg-slate-50/70 transition">
@@ -450,10 +493,32 @@ export default function TeacherAttendancePage() {
                           className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
                             absentCount > 0
                               ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                              : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200'
                           }`}
                         >
                           {absentCount} {absentCount === 1 ? 'day' : 'days'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-center">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                            paidLeaveCount > 0
+                              ? 'bg-sky-100 text-sky-800 border border-sky-300'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          {paidLeaveCount} {paidLeaveCount === 1 ? 'day' : 'days'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-center">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                            leaveCount > 0
+                              ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          {leaveCount} {leaveCount === 1 ? 'day' : 'days'}
                         </span>
                       </td>
                       <td className="py-2.5 px-4 text-center font-mono font-semibold text-emerald-800">
@@ -479,7 +544,7 @@ export default function TeacherAttendancePage() {
 
                 {summaryItems.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-slate-400 italic">
+                    <td colSpan={8} className="py-6 text-center text-slate-400 italic">
                       No faculty members found.
                     </td>
                   </tr>

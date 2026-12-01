@@ -68,6 +68,8 @@ class SalaryRecordResponse(SalaryRecordBase):
     payment_date: Optional[date] = None
     payment_mode: Optional[str] = None
     absent_days_count: Optional[int] = None
+    paid_leave_days_count: Optional[int] = None
+    leave_days_count: Optional[int] = None
     base_salary: Optional[Decimal] = None
     holidays_count: Optional[int] = 0
     model_config = ConfigDict(from_attributes=True)
@@ -111,6 +113,8 @@ class SalarySlipResponse(BaseModel):
     due_date: date
     status: str
     absent_days_count: Optional[int] = None
+    paid_leave_days_count: Optional[int] = None
+    leave_days_count: Optional[int] = None
     holidays_count: int = 0
     calendar_days: int = 30
     notes: Optional[str] = None
