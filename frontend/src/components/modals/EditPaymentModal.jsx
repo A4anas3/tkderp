@@ -6,7 +6,17 @@ import Select from '../common/Select';
 import Button from '../common/Button';
 import { paymentApi } from '../../services/allApis';
 import { useToast } from '../../context/ToastContext';
-import { formatPaymentModeSummary, isSplitPayment } from '../../utils/paymentModeUtils';
+import { formatPaymentModeSummary, getPaymentModeLabel, isSplitPayment } from '../../utils/paymentModeUtils';
+
+const mapPaymentParts = (payment) =>
+  Array.isArray(payment?.parts)
+    ? payment.parts.map((pt) => ({
+        id: pt.id,
+        mode: pt.mode,
+        amount: String(pt.amount),
+        reference: pt.reference || null,
+      }))
+    : [];
 
 export default function EditPaymentModal({
   isOpen,
@@ -17,6 +27,7 @@ export default function EditPaymentModal({
   const { success, error } = useToast();
   const [amount, setAmount] = useState(payment ? String(payment.amount) : '');
   const [paymentMode, setPaymentMode] = useState(payment ? payment.payment_mode : 'CASH');
+  const [parts, setParts] = useState(() => mapPaymentParts(payment));
   const [reference, setReference] = useState(payment ? payment.transaction_reference || '' : '');
   const [notes, setNotes] = useState(payment ? payment.notes || '' : '');
   const [editReason, setEditReason] = useState('');
@@ -27,15 +38,42 @@ export default function EditPaymentModal({
     if (payment) {
       setAmount(String(payment.amount));
       setPaymentMode(payment.payment_mode);
+      setParts(mapPaymentParts(payment));
       setReference(payment.transaction_reference || '');
       setNotes(payment.notes || '');
       setEditReason('');
     }
-  }, [payment]);
+  }, [payment, isOpen]);
 
   if (!payment) return null;
 
   const isCurrentlySplit = isSplitPayment(payment) || payment.payment_mode === 'SPLIT';
+  const isKeepingSplit = isCurrentlySplit && paymentMode === 'SPLIT' && parts.length > 0;
+
+  const parsedTotal = parseFloat(amount);
+  const hasValidTotal = !isNaN(parsedTotal) && parsedTotal > 0;
+  const targetTotal = hasValidTotal ? Math.round(parsedTotal * 100) / 100 : 0;
+  const formatTotalDisplay = (val) => (Number.isInteger(val) ? String(val) : val.toFixed(2));
+
+  const roundedPartsSum =
+    Math.round(
+      parts.reduce((acc, pt) => {
+        const val = parseFloat(pt.amount);
+        return acc + (isNaN(val) ? 0 : Math.round(val * 100) / 100);
+      }, 0) * 100
+    ) / 100;
+  const hasInvalidPartAmount = parts.some((pt) => {
+    const val = parseFloat(pt.amount);
+    return isNaN(val) || val <= 0;
+  });
+  const partsSumMatches = hasValidTotal && Math.abs(roundedPartsSum - targetTotal) < 0.005;
+  const canSubmitParts = !isKeepingSplit || (partsSumMatches && !hasInvalidPartAmount);
+
+  const handlePartAmountChange = (index, val) => {
+    setParts((prev) =>
+      prev.map((pt, idx) => (idx === index ? { ...pt, amount: val } : pt))
+    );
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -44,6 +82,17 @@ export default function EditPaymentModal({
     if (isNaN(newAmt) || newAmt <= 0) {
       error('Please enter a valid payment amount greater than 0');
       return;
+    }
+
+    if (isKeepingSplit) {
+      if (!partsSumMatches) {
+        error(`Parts must add up to ₹${formatTotalDisplay(targetTotal)}`);
+        return;
+      }
+      if (hasInvalidPartAmount) {
+        error('Each split part amount must be greater than 0');
+        return;
+      }
     }
 
     if (!editReason.trim()) {
@@ -60,6 +109,12 @@ export default function EditPaymentModal({
         notes: notes.trim() || null,
         edit_reason: editReason.trim(),
       };
+      if (isKeepingSplit) {
+        payload.parts = parts.map((pt) => ({
+          mode: pt.mode,
+          amount: Math.round(parseFloat(pt.amount) * 100) / 100,
+        }));
+      }
 
       const res = await paymentApi.update(payment.id, payload);
       success(`Payment receipt ${res.payment_number} successfully updated!`);
@@ -100,6 +155,53 @@ export default function EditPaymentModal({
           onChange={(e) => setAmount(e.target.value)}
           required
         />
+
+        {isKeepingSplit && (
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-black">Split Payment Parts</span>
+              <span
+                className={`text-xs font-mono font-semibold ${
+                  partsSumMatches && !hasInvalidPartAmount
+                    ? 'text-emerald-700'
+                    : 'text-rose-700'
+                }`}
+              >
+                Sum: ₹{roundedPartsSum.toFixed(2)} / ₹{targetTotal.toFixed(2)}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {parts.map((pt, idx) => (
+                <div key={pt.id || `${pt.mode}-${idx}`} className="flex items-center gap-2">
+                  <span className="w-28 shrink-0 text-xs font-semibold text-slate-700">
+                    {getPaymentModeLabel(pt.mode)}
+                  </span>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={pt.amount}
+                    onChange={(e) => handlePartAmountChange(idx, e.target.value)}
+                    aria-label={`${getPaymentModeLabel(pt.mode)} amount`}
+                    required
+                  />
+                </div>
+              ))}
+            </div>
+
+            {(!partsSumMatches || hasInvalidPartAmount) && (
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-700">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {!partsSumMatches
+                    ? `Parts must add up to ₹${formatTotalDisplay(targetTotal)}`
+                    : 'Each split part amount must be greater than ₹0'}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
         <Select
           label="Payment Mode"
@@ -154,7 +256,14 @@ export default function EditPaymentModal({
           <Button variant="secondary" onClick={onClose} disabled={submitting} className="w-full sm:w-auto">
             Cancel
           </Button>
-          <Button type="submit" variant="primary" loading={submitting} icon={Edit3} className="w-full sm:w-auto">
+          <Button
+            type="submit"
+            variant="primary"
+            loading={submitting}
+            disabled={!canSubmitParts}
+            icon={Edit3}
+            className="w-full sm:w-auto"
+          >
             Save Changes
           </Button>
         </div>

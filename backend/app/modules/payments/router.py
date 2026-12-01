@@ -488,7 +488,8 @@ async def update_payment(
         new_amount=payload.amount,
         new_mode=payload.payment_mode,
         new_ref=payload.transaction_reference,
-        new_notes=payload.notes
+        new_notes=payload.notes,
+        new_parts=payload.parts,
     )
 
     await db.commit()

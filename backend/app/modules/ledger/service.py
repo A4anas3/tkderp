@@ -467,11 +467,13 @@ async def edit_payment_service(
     new_amount: Optional[Decimal] = None,
     new_mode: Optional[str] = None,
     new_ref: Optional[str] = None,
-    new_notes: Optional[str] = None
+    new_notes: Optional[str] = None,
+    new_parts: Optional[List[Any]] = None,
 ) -> Tuple[Payment, Optional[FinancialTransaction]]:
     """
     Edits an existing payment.
     - Mode / reference / notes change in place (audited).
+    - Split payment parts can be updated when staying in SPLIT mode (validated to sum to target amount).
     - Amount change = reversal rows for the old allocations + new allocation rows,
       with edit_reason required and history preserved.
     """
@@ -479,26 +481,73 @@ async def edit_payment_service(
     old_mode = payment.payment_mode
     old_ref = payment.transaction_reference
 
+    valid_modes = {"CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"}
+    if new_mode is not None:
+        resulting_mode = new_mode.strip().upper()
+        if resulting_mode not in valid_modes and resulting_mode != "SPLIT":
+            raise HTTPException(status_code=400, detail=f"Invalid payment mode: {resulting_mode}")
+    else:
+        resulting_mode = payment.payment_mode
+
+    rounded_new_amount = None
+    if new_amount is not None:
+        rounded_new_amount = round_money(Decimal(str(new_amount)))
+        if rounded_new_amount <= Decimal("0.00"):
+            raise HTTPException(status_code=400, detail="New payment amount must be greater than zero")
+
+    target_amount = rounded_new_amount if rounded_new_amount is not None else round_money(old_amount)
+    amount_changed = rounded_new_amount is not None and rounded_new_amount != round_money(old_amount)
+
+    normalized_parts: Optional[List[Tuple[str, Decimal, Optional[str]]]] = None
+    if resulting_mode == "SPLIT":
+        if new_parts is not None:
+            parts_list = list(new_parts)
+            if len(parts_list) == 0:
+                raise HTTPException(status_code=400, detail="Split payment requires payment parts")
+            normalized_parts = []
+            parts_sum = Decimal("0.00")
+            for pt in parts_list:
+                pt_mode = (getattr(pt, "mode", None) if not isinstance(pt, dict) else pt.get("mode") or "").strip().upper()
+                pt_raw_amt = getattr(pt, "amount", None) if not isinstance(pt, dict) else pt.get("amount")
+                pt_ref = getattr(pt, "reference", None) if not isinstance(pt, dict) else pt.get("reference")
+                if pt_mode not in valid_modes:
+                    raise HTTPException(status_code=400, detail=f"Invalid payment mode: {pt_mode}")
+                if pt_raw_amt is None:
+                    raise HTTPException(status_code=400, detail="Each payment part amount is required")
+                pt_amt = round_money(Decimal(str(pt_raw_amt)))
+                if pt_amt <= Decimal("0.00"):
+                    raise HTTPException(status_code=400, detail="Each payment part amount must be greater than zero")
+                clean_ref = str(pt_ref).strip() if pt_ref is not None and str(pt_ref).strip() else None
+                normalized_parts.append((pt_mode, pt_amt, clean_ref))
+                parts_sum += pt_amt
+            if parts_sum != target_amount:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Sum of payment parts (₹{parts_sum}) must equal payment total (₹{target_amount})"
+                )
+        elif amount_changed:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot change total amount of a split payment without providing updated parts or changing to a single payment mode"
+            )
+        elif new_mode == "SPLIT" and old_mode != "SPLIT":
+            raise HTTPException(status_code=400, detail="Split payment requires payment parts")
+    elif new_parts is not None and len(list(new_parts)) > 0 and new_mode is None:
+        raise HTTPException(status_code=400, detail="Cannot supply payment parts for a non-split payment")
+
     reversal_txn = None
     if new_mode is not None:
-        if new_mode != "SPLIT":
+        if resulting_mode != "SPLIT":
             await db.execute(delete(PaymentPart).where(PaymentPart.payment_id == payment.id))
             set_committed_value(payment, "parts", [])
-        payment.payment_mode = new_mode
+        payment.payment_mode = resulting_mode
     if new_ref is not None:
         payment.transaction_reference = new_ref
     if new_notes is not None:
         payment.notes = new_notes
 
-    if new_amount is not None and new_amount != old_amount:
-        new_amount = round_money(new_amount)
-        if new_amount <= Decimal("0.00"):
-            raise HTTPException(status_code=400, detail="New payment amount must be greater than zero")
-        if payment.payment_mode == "SPLIT":
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot change total amount of a split payment without changing to a single payment mode"
-            )
+    if amount_changed:
+        new_amount = rounded_new_amount
 
         # 1. Create reversal rows for the active positive allocations not yet reversed
         alloc_res = await db.execute(
@@ -631,6 +680,47 @@ async def edit_payment_service(
         db.add(new_txn)
 
         payment.amount = new_amount
+        await db.flush()
+
+    if resulting_mode == "SPLIT" and normalized_parts is not None:
+        existing_parts_res = await db.execute(
+            select(PaymentPart)
+            .where(PaymentPart.payment_id == payment.id)
+            .order_by(PaymentPart.created_at)
+        )
+        existing_parts = list(existing_parts_res.scalars().all())
+        used_existing_indices = set()
+        resolved_parts: List[Tuple[str, Decimal, Optional[str]]] = []
+        for idx, (pt_mode, pt_amt, clean_ref) in enumerate(normalized_parts):
+            resolved_ref = clean_ref
+            if resolved_ref is None:
+                if (
+                    idx < len(existing_parts)
+                    and existing_parts[idx].mode == pt_mode
+                    and idx not in used_existing_indices
+                ):
+                    resolved_ref = existing_parts[idx].reference
+                    used_existing_indices.add(idx)
+                else:
+                    for ex_idx, ex_pt in enumerate(existing_parts):
+                        if ex_idx not in used_existing_indices and ex_pt.mode == pt_mode:
+                            resolved_ref = ex_pt.reference
+                            used_existing_indices.add(ex_idx)
+                            break
+            resolved_parts.append((pt_mode, pt_amt, resolved_ref))
+
+        await db.execute(delete(PaymentPart).where(PaymentPart.payment_id == payment.id))
+        part_objs = []
+        for pt_mode, pt_amt, pt_ref in resolved_parts:
+            pp = PaymentPart(
+                payment_id=payment.id,
+                mode=pt_mode,
+                amount=pt_amt,
+                reference=pt_ref,
+            )
+            db.add(pp)
+            part_objs.append(pp)
+        set_committed_value(payment, "parts", part_objs)
         await db.flush()
 
     # 4. Final recompute
