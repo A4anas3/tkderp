@@ -170,7 +170,7 @@ export default function RemindersPage() {
   const [subjectsList, setSubjectsList] = useState([]);
 
   // Active filters
-  const [statusFilter, setStatusFilter] = useState('pending'); // 'pending' | 'sent' | 'failed' | 'all'
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'pending' | 'sent' | 'failed'
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState('ALL');
   const [dueAgeFilter, setDueAgeFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -427,6 +427,19 @@ export default function RemindersPage() {
           <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-lg text-xs font-bold">
             <button
               onClick={() => {
+                setStatusFilter('all');
+                setPage(1);
+              }}
+              className={`min-h-[32px] px-3.5 py-1 rounded-md transition-colors cursor-pointer ${
+                statusFilter === 'all'
+                  ? 'bg-white text-black shadow-xs font-bold'
+                  : 'text-slate-600 hover:text-black font-semibold'
+              }`}
+            >
+              All Records
+            </button>
+            <button
+              onClick={() => {
                 setStatusFilter('pending');
                 setPage(1);
               }}
@@ -463,19 +476,6 @@ export default function RemindersPage() {
               }`}
             >
               Failed ({counts.failed})
-            </button>
-            <button
-              onClick={() => {
-                setStatusFilter('all');
-                setPage(1);
-              }}
-              className={`min-h-[32px] px-3.5 py-1 rounded-md transition-colors cursor-pointer ${
-                statusFilter === 'all'
-                  ? 'bg-white text-black shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-black font-semibold'
-              }`}
-            >
-              All Records
             </button>
           </div>
 
