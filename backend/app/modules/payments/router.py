@@ -291,6 +291,7 @@ async def record_payment(
         if cached:
             return build_idempotent_response(cached)
 
+    # Due payments record money only and must never accept or apply coverage dates
     payment, f_txn = await record_payment_service(
         db=db,
         admission=admission,
@@ -299,9 +300,9 @@ async def record_payment(
         collected_by_user=current_user,
         transaction_reference=payload.transaction_reference,
         notes=payload.notes,
-        valid_from=payload.valid_from,
-        valid_to=payload.valid_to,
-        fee_period=payload.fee_period,
+        valid_from=None,
+        valid_to=None,
+        fee_period=None,
         allocation_mode=payload.allocation_mode,
         manual_allocations=payload.manual_allocations,
         parts=payload.parts,

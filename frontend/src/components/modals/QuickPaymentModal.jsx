@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  CalendarDays,
   History,
   CheckCircle2,
   AlertCircle,
@@ -49,52 +48,10 @@ export default function QuickPaymentModal({
   const [isSplitMode, setIsSplitMode] = useState(false);
   const [splitParts, setSplitParts] = useState([]);
 
-  // Date to Date Coverage / Month selection
-  const [validFrom, setValidFrom] = useState('');
-  const [validTo, setValidTo] = useState('');
-  const [feePeriod, setFeePeriod] = useState('');
-
   // Previous payments history
   const [pastPayments, setPastPayments] = useState([]);
   const [loadingPastPayments, setLoadingPastPayments] = useState(false);
   const [showPastPayments, setShowPastPayments] = useState(false);
-
-  // Month date helper
-  const getCurrentMonthDates = () => {
-    const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), 1);
-    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    return {
-      from: start.toISOString().split('T')[0],
-      to: end.toISOString().split('T')[0],
-      label: start.toLocaleString('en-US', { month: 'long', year: 'numeric' }),
-    };
-  };
-
-  const getNextMonthDates = () => {
-    const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const end = new Date(now.getFullYear(), now.getMonth() + 2, 0);
-    return {
-      from: start.toISOString().split('T')[0],
-      to: end.toISOString().split('T')[0],
-      label: start.toLocaleString('en-US', { month: 'long', year: 'numeric' }),
-    };
-  };
-
-  const applyMonthPreset = (preset) => {
-    if (preset === 'CURRENT') {
-      const cur = getCurrentMonthDates();
-      setValidFrom(cur.from);
-      setValidTo(cur.to);
-      setFeePeriod(cur.label);
-    } else if (preset === 'NEXT') {
-      const nxt = getNextMonthDates();
-      setValidFrom(nxt.from);
-      setValidTo(nxt.to);
-      setFeePeriod(nxt.label);
-    }
-  };
 
   // Fetch pending / active admissions
   useEffect(() => {
@@ -125,11 +82,9 @@ export default function QuickPaymentModal({
             if (found) {
               setSelectedAdmissionId(found.id);
               setAmount(Number(found.balance_due || 0).toFixed(2));
-              initPeriodFromAdmission(found);
             } else if (dues.length > 0) {
               setSelectedAdmissionId(dues[0].id);
               setAmount(Number(dues[0].balance_due || 0).toFixed(2));
-              initPeriodFromAdmission(dues[0]);
             } else {
               setSelectedAdmissionId('');
               setAmount('0.00');
@@ -138,9 +93,6 @@ export default function QuickPaymentModal({
             setAdmissions(dues);
             setSelectedAdmissionId('');
             setAmount('0.00');
-            setValidFrom('');
-            setValidTo('');
-            setFeePeriod('');
           }
         } catch (err) {
           error(err.message || 'Failed to load unpaid admissions');
@@ -155,20 +107,6 @@ export default function QuickPaymentModal({
       setSplitParts([]);
     }
   }, [isOpen, initialAdmissionId]);
-
-  const initPeriodFromAdmission = (adm) => {
-    if (!adm) return;
-    if (adm.valid_from && adm.valid_to) {
-      setValidFrom(adm.valid_from);
-      setValidTo(adm.valid_to);
-      setFeePeriod(`${adm.valid_from} to ${adm.valid_to}`);
-    } else {
-      const cur = getCurrentMonthDates();
-      setValidFrom(cur.from);
-      setValidTo(cur.to);
-      setFeePeriod(cur.label);
-    }
-  };
 
   // When selected admission changes, load its past payments
   useEffect(() => {
@@ -200,12 +138,8 @@ export default function QuickPaymentModal({
     const found = admissions.find((a) => a.id === id);
     if (found) {
       setAmount(Number(found.balance_due || 0).toFixed(2));
-      initPeriodFromAdmission(found);
     } else {
       setAmount('0.00');
-      setValidFrom('');
-      setValidTo('');
-      setFeePeriod('');
     }
   };
 
@@ -322,9 +256,6 @@ export default function QuickPaymentModal({
         payment_mode: isSplitMode ? 'SPLIT' : paymentMode,
         transaction_reference: isSplitMode ? null : (transactionRef.trim() || null),
         notes: notes.trim() || null,
-        valid_from: validFrom || null,
-        valid_to: validTo || null,
-        fee_period: feePeriod.trim() || (validFrom && validTo ? `${validFrom} to ${validTo}` : null),
       };
       if (isSplitMode) {
         payload.parts = splitParts.map((pt) => ({
@@ -573,62 +504,7 @@ export default function QuickPaymentModal({
                 </div>
               </div>
 
-              {/* 3. Fee Month & Date-to-Date Coverage ("When to When") */}
-            <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2 shadow-2xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-100 pb-1.5">
-                <label className="text-xs font-bold text-black flex items-center gap-1.5">
-                  <CalendarDays className="w-4 h-4 text-odoo-600" />
-                  Fee Coverage Period (Date to Date / When to When)
-                </label>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => applyMonthPreset('CURRENT')}
-                    className="text-[10px] px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-purple-50 hover:text-odoo-700 transition"
-                  >
-                    Current Month
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyMonthPreset('NEXT')}
-                    className="text-[10px] px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-purple-50 hover:text-odoo-700 transition"
-                  >
-                    Next Month
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <Input
-                  label="Coverage From (Start Date)"
-                  type="date"
-                  value={validFrom}
-                  onChange={(e) => {
-                    setValidFrom(e.target.value);
-                    setFeePeriod(`${e.target.value} to ${validTo}`);
-                  }}
-                  required
-                />
-                <Input
-                  label="Coverage To (End Date)"
-                  type="date"
-                  value={validTo}
-                  onChange={(e) => {
-                    setValidTo(e.target.value);
-                    setFeePeriod(`${validFrom} to ${e.target.value}`);
-                  }}
-                  required
-                />
-              </div>
-
-              {feePeriod && (
-                <div className="text-[11px] text-slate-600 bg-slate-50 px-2 py-1 rounded font-mono">
-                  Fee Period Tag: <strong className="text-odoo-900">{feePeriod}</strong>
-                </div>
-              )}
-            </div>
-
-            {/* 4. Full Payment Collection */}
+            {/* 3. Full Payment Collection */}
             <div className="space-y-2">
               <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 flex items-center justify-between">
                 <div>

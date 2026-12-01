@@ -137,8 +137,12 @@ async def recompute_admission_totals(admission: Admission, db: AsyncSession) -> 
         w_off = itm.written_off_amount or Decimal("0.00")
         itm.balance_due = Decimal("0.00") if is_void else max(Decimal("0.00"), itm.net_price - net_collected - w_off)
 
-        # Restore from ON_HOLD if balance is paid and validity is still active
-        if itm.status == "ON_HOLD" and itm.balance_due <= Decimal("0.00"):
+        # Restore from ON_HOLD only if admission is active, balance is paid, and validity has not expired
+        if (
+            admission.status == "ACTIVE"
+            and itm.status == "ON_HOLD"
+            and itm.balance_due <= Decimal("0.00")
+        ):
             if itm.valid_to is None or itm.valid_to >= today_dt:
                 itm.status = "ACTIVE"
                 itm.is_on_hold = False
