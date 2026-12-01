@@ -38,6 +38,7 @@ class ReminderItemResponse(BaseModel):
     created_at: datetime
     handled_at: Optional[datetime] = None
     handled_by_name: Optional[str] = None
+    last_sent_at: Optional[datetime] = None
 
 class ReminderCounts(BaseModel):
     pending: int

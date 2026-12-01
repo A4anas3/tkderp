@@ -76,6 +76,24 @@ const formatDateTime = (val) => {
   }
 };
 
+const formatLastSent = (val) => {
+  if (!val) return '—';
+  try {
+    const d = new Date(val);
+    if (isNaN(d.getTime())) return String(val);
+    return d.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  } catch {
+    return String(val);
+  }
+};
+
 function renderKindBadge(kind) {
   switch (kind) {
     case 'due_today':
@@ -594,6 +612,7 @@ export default function RemindersPage() {
                     <th className="py-3 px-3 text-right">Due Amount</th>
                     <th className="py-3 px-3">Due Date & Age</th>
                     <th className="py-3 px-3 text-center">Delivery Status</th>
+                    <th className="py-3 px-3">Last Sent</th>
                     <th className="py-3 px-3.5 text-right">WhatsApp Action</th>
                   </tr>
                 </thead>
@@ -726,6 +745,17 @@ export default function RemindersPage() {
                               </span>
                             )}
                           </div>
+                        </td>
+
+                        {/* Last Sent */}
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {rem.last_sent_at ? (
+                            <span className="font-mono text-xs text-slate-700 font-semibold">
+                              {formatLastSent(rem.last_sent_at)}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400 font-medium">—</span>
+                          )}
                         </td>
 
                         {/* WhatsApp Action Buttons */}
@@ -896,6 +926,12 @@ export default function RemindersPage() {
                         <span className="text-slate-500 block text-[11px]">Contact Mobile</span>
                         <span className="font-mono font-semibold text-black">
                           {rem.student_mobile || '—'}
+                        </span>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="text-slate-500 block text-[11px]">Last Sent</span>
+                        <span className="font-mono font-semibold text-slate-700">
+                          {formatLastSent(rem.last_sent_at)}
                         </span>
                       </div>
                     </div>

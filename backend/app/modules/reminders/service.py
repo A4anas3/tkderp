@@ -1,7 +1,7 @@
 import urllib.parse
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
-from typing import Optional, List, Tuple
+from typing import Optional, List, Tuple, Dict
 import uuid
 from fastapi import HTTPException
 from sqlalchemy import select, func, or_, and_, desc
@@ -236,6 +236,83 @@ async def build_due_reminders(db: AsyncSession, as_of_date: Optional[date] = Non
     return queued_count
 
 
+async def _get_last_sent_map(
+    db: AsyncSession, admission_ids: List[uuid.UUID]
+) -> Dict[uuid.UUID, Optional[datetime]]:
+    """Return the most recent handled_at among status='sent' rows per admission_id."""
+    if not admission_ids:
+        return {}
+    stmt = (
+        select(ReminderQueue.admission_id, func.max(ReminderQueue.handled_at))
+        .where(
+            ReminderQueue.admission_id.in_(set(admission_ids)),
+            ReminderQueue.status == "sent",
+        )
+        .group_by(ReminderQueue.admission_id)
+    )
+    res = await db.execute(stmt)
+    return {adm_id: max_handled_at for adm_id, max_handled_at in res.all()}
+
+
+def _build_reminder_item_response(
+    rq: ReminderQueue,
+    st: Student,
+    adm: Admission,
+    u: Optional[User],
+    sub: Optional[Subject],
+    bch: Optional[Batch],
+    today: date,
+    last_sent_at: Optional[datetime],
+) -> ReminderItemResponse:
+    current_due = adm.balance_due if rq.status == "pending" else rq.due_amount
+    eff_due_date = rq.due_date or adm.valid_from or adm.admission_date
+    age_days, age_bucket = determine_ageing_bucket(eff_due_date, today)
+    subject_display = sub.name if sub else rq.course_name
+
+    msg = compose_reminder_message(
+        student_name=st.name,
+        subject_name=subject_display,
+        due_amount=current_due,
+        due_date=eff_due_date,
+        admission_number=adm.admission_number,
+    )
+
+    return ReminderItemResponse(
+        id=rq.id,
+        student_id=st.id,
+        student_name=st.name,
+        student_code=st.student_code,
+        student_mobile=st.mobile,
+        father_name=st.father_name,
+        admission_id=adm.id,
+        admission_number=adm.admission_number,
+        admission_item_id=rq.admission_item_id,
+        subject_id=sub.id if sub else rq.subject_id,
+        subject_name=subject_display,
+        subject_code=sub.subject_code if sub else None,
+        batch_id=bch.id if bch else rq.batch_id,
+        batch_name=bch.name if bch else None,
+        course_name=rq.course_name,
+        due_amount=current_due,
+        formatted_due_amount=format_currency_in(current_due),
+        due_date=eff_due_date,
+        formatted_due_date=format_date_in(eff_due_date),
+        due_age_days=age_days,
+        ageing_bucket=age_bucket,
+        kind=determine_kind(eff_due_date, today) if rq.status == "pending" else rq.kind,
+        is_expired=False,
+        message=msg,
+        whatsapp_url=build_whatsapp_link(st.mobile, msg),
+        has_mobile=bool(st.mobile and st.mobile.strip()),
+        status=rq.status,
+        error_reason=rq.error_reason,
+        created_at=rq.created_at,
+        handled_at=rq.handled_at,
+        handled_by_name=u.full_name if u else None,
+        last_sent_at=last_sent_at,
+    )
+
+
 async def list_reminder_queue(
     db: AsyncSession,
     status_filter: Optional[str] = "pending",
@@ -369,59 +446,22 @@ async def list_reminder_queue(
         formatted_total_due=format_currency_in(sum_due or Decimal("0.00")),
     )
 
-    items = []
-    for rq, st, adm, u, sub, bch in rows:
-        current_due = adm.balance_due if rq.status == "pending" else rq.due_amount
-        eff_due_date = rq.due_date or adm.valid_from or adm.admission_date
-        age_days, age_bucket = determine_ageing_bucket(eff_due_date, today)
+    admission_ids = [adm.id for _, _, adm, _, _, _ in rows]
+    last_sent_map = await _get_last_sent_map(db, admission_ids)
 
-        subject_display = sub.name if sub else rq.course_name
-        batch_display = bch.name if bch else None
-
-        msg = compose_reminder_message(
-            student_name=st.name,
-            subject_name=subject_display,
-            due_amount=current_due,
-            due_date=eff_due_date,
-            admission_number=adm.admission_number,
+    items = [
+        _build_reminder_item_response(
+            rq=rq,
+            st=st,
+            adm=adm,
+            u=u,
+            sub=sub,
+            bch=bch,
+            today=today,
+            last_sent_at=last_sent_map.get(adm.id),
         )
-        wa_url = build_whatsapp_link(st.mobile, msg)
-
-        items.append(
-            ReminderItemResponse(
-                id=rq.id,
-                student_id=st.id,
-                student_name=st.name,
-                student_code=st.student_code,
-                student_mobile=st.mobile,
-                father_name=st.father_name,
-                admission_id=adm.id,
-                admission_number=adm.admission_number,
-                admission_item_id=rq.admission_item_id,
-                subject_id=sub.id if sub else rq.subject_id,
-                subject_name=subject_display,
-                subject_code=sub.subject_code if sub else None,
-                batch_id=bch.id if bch else rq.batch_id,
-                batch_name=batch_display,
-                course_name=rq.course_name,
-                due_amount=current_due,
-                formatted_due_amount=format_currency_in(current_due),
-                due_date=eff_due_date,
-                formatted_due_date=format_date_in(eff_due_date),
-                due_age_days=age_days,
-                ageing_bucket=age_bucket,
-                kind=determine_kind(eff_due_date, today) if rq.status == "pending" else rq.kind,
-                is_expired=False,
-                message=msg,
-                whatsapp_url=wa_url,
-                has_mobile=bool(st.mobile and st.mobile.strip()),
-                status=rq.status,
-                error_reason=rq.error_reason,
-                created_at=rq.created_at,
-                handled_at=rq.handled_at,
-                handled_by_name=u.full_name if u else None,
-            )
-        )
+        for rq, st, adm, u, sub, bch in rows
+    ]
 
     return ReminderListResponse(
         items=items,
@@ -449,51 +489,16 @@ async def get_reminder_item_response(db: AsyncSession, reminder_id: uuid.UUID) -
         raise HTTPException(status_code=404, detail="Reminder queue item not found")
 
     rq, st, adm, u, sub, bch = row
-    current_due = adm.balance_due if rq.status == "pending" else rq.due_amount
-    eff_due_date = rq.due_date or adm.valid_from or adm.admission_date
-    age_days, age_bucket = determine_ageing_bucket(eff_due_date, today)
-    subject_display = sub.name if sub else rq.course_name
-
-    msg = compose_reminder_message(
-        student_name=st.name,
-        subject_name=subject_display,
-        due_amount=current_due,
-        due_date=eff_due_date,
-        admission_number=adm.admission_number,
-    )
-
-    return ReminderItemResponse(
-        id=rq.id,
-        student_id=st.id,
-        student_name=st.name,
-        student_code=st.student_code,
-        student_mobile=st.mobile,
-        father_name=st.father_name,
-        admission_id=adm.id,
-        admission_number=adm.admission_number,
-        admission_item_id=rq.admission_item_id,
-        subject_id=sub.id if sub else rq.subject_id,
-        subject_name=subject_display,
-        subject_code=sub.subject_code if sub else None,
-        batch_id=bch.id if bch else rq.batch_id,
-        batch_name=bch.name if bch else None,
-        course_name=rq.course_name,
-        due_amount=current_due,
-        formatted_due_amount=format_currency_in(current_due),
-        due_date=eff_due_date,
-        formatted_due_date=format_date_in(eff_due_date),
-        due_age_days=age_days,
-        ageing_bucket=age_bucket,
-        kind=determine_kind(eff_due_date, today) if rq.status == "pending" else rq.kind,
-        is_expired=False,
-        message=msg,
-        whatsapp_url=build_whatsapp_link(st.mobile, msg),
-        has_mobile=bool(st.mobile and st.mobile.strip()),
-        status=rq.status,
-        error_reason=rq.error_reason,
-        created_at=rq.created_at,
-        handled_at=rq.handled_at,
-        handled_by_name=u.full_name if u else None,
+    last_sent_map = await _get_last_sent_map(db, [adm.id])
+    return _build_reminder_item_response(
+        rq=rq,
+        st=st,
+        adm=adm,
+        u=u,
+        sub=sub,
+        bch=bch,
+        today=today,
+        last_sent_at=last_sent_map.get(adm.id),
     )
 
 
