@@ -44,3 +44,4 @@ class SalaryRecord(BaseModel):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     base_salary: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
     holidays_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=0)
+    paid_leave_days_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

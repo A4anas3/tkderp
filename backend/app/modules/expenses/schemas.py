@@ -51,6 +51,7 @@ class SalaryRecordBase(BaseModel):
     notes: Optional[str] = None
     base_salary: Optional[Decimal] = None
     holidays_count: Optional[int] = 0
+    paid_leave_days_count: Optional[int] = Field(default=None, ge=0)
 
 class SalaryRecordCreate(SalaryRecordBase):
     pass
@@ -60,6 +61,7 @@ class PaySalaryRequest(BaseModel):
     payment_mode: str = Field(default="BANK_TRANSFER", pattern="^(CASH|UPI|BANK_TRANSFER|CARD|OTHER)$")
     payment_date: date = Field(default_factory=date.today)
     notes: Optional[str] = None
+    paid_leave_days_count: Optional[int] = Field(default=None, ge=0)
 
 class SalaryRecordResponse(SalaryRecordBase):
     id: uuid.UUID
@@ -69,6 +71,8 @@ class SalaryRecordResponse(SalaryRecordBase):
     payment_mode: Optional[str] = None
     absent_days_count: Optional[int] = None
     paid_leave_days_count: Optional[int] = None
+    attendance_paid_leave_days_count: Optional[int] = None
+    admin_added_paid_leave_days_count: Optional[int] = None
     leave_days_count: Optional[int] = None
     base_salary: Optional[Decimal] = None
     holidays_count: Optional[int] = 0
@@ -114,6 +118,8 @@ class SalarySlipResponse(BaseModel):
     status: str
     absent_days_count: Optional[int] = None
     paid_leave_days_count: Optional[int] = None
+    attendance_paid_leave_days_count: Optional[int] = None
+    admin_added_paid_leave_days_count: Optional[int] = None
     leave_days_count: Optional[int] = None
     holidays_count: int = 0
     calendar_days: int = 30
@@ -121,3 +127,16 @@ class SalarySlipResponse(BaseModel):
     disbursed_by: Optional[str] = None
     created_at: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+def resolve_paid_leave_split(
+    record_paid_leave: Optional[int],
+    attendance_paid_leave: Optional[int],
+) -> tuple[Optional[int], Optional[int], Optional[int]]:
+    """Return (final_paid_leave, attendance_paid_leave, admin_added_paid_leave)."""
+    if attendance_paid_leave is not None:
+        final_pl = record_paid_leave if record_paid_leave is not None else attendance_paid_leave
+        return final_pl, attendance_paid_leave, final_pl - attendance_paid_leave
+    if record_paid_leave is not None:
+        return record_paid_leave, 0, record_paid_leave
+    return None, None, None

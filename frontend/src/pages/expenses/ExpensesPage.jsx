@@ -51,6 +51,26 @@ const formatINR = (amount) =>
     maximumFractionDigits: 2,
   });
 
+const sanitizeNonNegativeDays = (rawVal) => {
+  if (rawVal === '' || rawVal === null || rawVal === undefined) return '';
+  const parsed = parseInt(rawVal, 10);
+  if (Number.isNaN(parsed)) return '0';
+  return String(Math.max(0, parsed));
+};
+
+const formatPaidLeaveBreakup = (totalPaidLeave, attendancePaidLeave) => {
+  const total = Math.max(0, parseInt(totalPaidLeave, 10) || 0);
+  const att = Math.max(0, parseInt(attendancePaidLeave, 10) || 0);
+  const diff = total - att;
+  if (diff > 0) {
+    return `${att} paid leave from attendance + ${diff} added by admin, fully paid`;
+  }
+  if (diff < 0) {
+    return `${total} paid leave (${att} from attendance, ${Math.abs(diff)} reduced by admin), fully paid`;
+  }
+  return att > 0 ? `${att} paid leave from attendance, fully paid` : '0 paid leave, fully paid';
+};
+
 export default function ExpensesPage() {
   const { success, error } = useToast();
   const [activeTab, setActiveTab] = useState('daily'); // 'daily' | 'salaries' | 'categories'
@@ -111,6 +131,7 @@ export default function ExpensesPage() {
     month_year: curMonthStr,
     base_salary: '25000.00',
     holidays_count: '0',
+    paid_leave_days_count: '0',
     salary_amount: '25000.00',
     paid_amount: '25000.00',
     payment_mode: 'UPI',
@@ -128,6 +149,7 @@ export default function ExpensesPage() {
   const [paySalTeacherAttendance, setPaySalTeacherAttendance] = useState(null); // { absent, paidLeave, leave } | null
   const [paySalForm, setPaySalForm] = useState({
     paid_amount: '',
+    paid_leave_days_count: '0',
     payment_mode: 'UPI',
     payment_date: new Date().toISOString().split('T')[0],
     notes: '',
@@ -347,6 +369,9 @@ export default function ExpensesPage() {
   useEffect(() => {
     if (salForm.employee_type !== 'TEACHER' || !salForm.employee_name_snapshot) {
       setSalTeacherAttendance(null);
+      setSalForm((prev) =>
+        prev.paid_leave_days_count === '0' ? prev : { ...prev, paid_leave_days_count: '0' }
+      );
       return;
     }
     const matched = teachers.find(
@@ -354,34 +379,47 @@ export default function ExpensesPage() {
     );
     if (!matched) {
       setSalTeacherAttendance(null);
+      setSalForm((prev) =>
+        prev.paid_leave_days_count === '0' ? prev : { ...prev, paid_leave_days_count: '0' }
+      );
       return;
     }
+    let active = true;
     teacherApi
       .getTeacherAttendance(matched.id, { month_year: salForm.month_year })
       .then((res) => {
+        if (!active) return;
         const absCnt = res.absent_days_count ?? 0;
         const paidLvCnt = res.paid_leave_days_count ?? 0;
         const lvCnt = res.leave_days_count ?? 0;
         setSalTeacherAttendance({ absent: absCnt, paidLeave: paidLvCnt, leave: lvCnt });
-        // Auto-calculate payable when attendance is loaded
-        const calc = calculatePayableSalary(
-          salForm.base_salary,
-          salForm.month_year,
-          absCnt,
-          salForm.holidays_count,
-          lvCnt,
-          paidLvCnt
-        );
-        setSalForm((prev) => ({
-          ...prev,
-          employee_id: matched.id,
-          salary_amount: calc.payable.toFixed(2),
-          paid_amount: calc.payable.toFixed(2),
-        }));
+        // Auto-calculate payable and default paid leave from attendance
+        setSalForm((prev) => {
+          const calc = calculatePayableSalary(
+            prev.base_salary,
+            prev.month_year,
+            absCnt,
+            prev.holidays_count,
+            lvCnt,
+            paidLvCnt
+          );
+          return {
+            ...prev,
+            employee_id: matched.id,
+            paid_leave_days_count: String(paidLvCnt),
+            salary_amount: calc.payable.toFixed(2),
+            paid_amount: calc.payable.toFixed(2),
+          };
+        });
       })
       .catch(() => {
+        if (!active) return;
         setSalTeacherAttendance({ absent: 0, paidLeave: 0, leave: 0 });
+        setSalForm((prev) => ({ ...prev, paid_leave_days_count: '0' }));
       });
+    return () => {
+      active = false;
+    };
   }, [salForm.employee_name_snapshot, salForm.month_year, salForm.employee_type, teachers, calculatePayableSalary]);
 
   // Load paid salary records for the selected month to show informational 'Already paid' note
@@ -435,21 +473,24 @@ export default function ExpensesPage() {
 
   // Explicit auto-calculate action triggered by user button
   const handleAutoCalculate = () => {
+    const attPaidLv = salTeacherAttendance?.paidLeave ?? 0;
+    const editedPaidLv = Math.max(0, parseInt(salForm.paid_leave_days_count, 10) || 0);
     const calc = calculatePayableSalary(
       salForm.base_salary,
       salForm.month_year,
       salTeacherAttendance?.absent ?? 0,
       salForm.holidays_count,
       salTeacherAttendance?.leave ?? 0,
-      salTeacherAttendance?.paidLeave ?? 0
+      editedPaidLv
     );
     setSalForm((prev) => ({
       ...prev,
       salary_amount: calc.payable.toFixed(2),
       paid_amount: calc.payable.toFixed(2),
     }));
+    const paidLeaveDesc = formatPaidLeaveBreakup(calc.paidLeaveDays, attPaidLv);
     success(
-      `Payable auto-calculated: ₹${calc.payable.toFixed(2)} (${calc.absentDays} absent + ${calc.leaveDays} leave deducted at ₹${calc.perDayRate.toFixed(2)}/day, ${calc.paidLeaveDays} paid leave fully paid, ${calc.holidays} holidays fully paid)`
+      `Payable auto-calculated: ₹${calc.payable.toFixed(2)} (${calc.absentDays} absent + ${calc.leaveDays} leave deducted at ₹${calc.perDayRate.toFixed(2)}/day, ${paidLeaveDesc}, ${calc.holidays} holidays fully paid)`
     );
   };
 
@@ -530,6 +571,10 @@ export default function ExpensesPage() {
     setSubmitting(true);
     let createdRecord = null;
     try {
+      const finalPaidLeave =
+        salForm.employee_type === 'TEACHER'
+          ? Math.max(0, parseInt(salForm.paid_leave_days_count, 10) || 0)
+          : undefined;
       createdRecord = await expenseApi.createSalary({
         employee_id: salForm.employee_id || undefined,
         employee_name_snapshot: salForm.employee_name_snapshot.trim(),
@@ -539,6 +584,7 @@ export default function ExpensesPage() {
         due_date: salForm.due_date,
         base_salary: salForm.base_salary ? parseFloat(salForm.base_salary) : undefined,
         holidays_count: parseInt(salForm.holidays_count, 10) || 0,
+        paid_leave_days_count: finalPaidLeave,
         notes: salForm.notes.trim() || null,
       });
     } catch (err) {
@@ -565,6 +611,7 @@ export default function ExpensesPage() {
         month_year: curMonthStr,
         base_salary: '25000.00',
         holidays_count: '0',
+        paid_leave_days_count: '0',
         salary_amount: '25000.00',
         paid_amount: '25000.00',
         payment_mode: 'UPI',
@@ -588,8 +635,19 @@ export default function ExpensesPage() {
   const handleOpenPaySalary = async (record) => {
     setSelectedSalRecord(record);
     const balance = Number(record.salary_amount) - Number(record.paid_amount);
+    const hasStoredPaidLeave =
+      record.paid_leave_days_count !== null && record.paid_leave_days_count !== undefined;
+    const initialPaidLeave = hasStoredPaidLeave
+      ? Math.max(0, Number(record.paid_leave_days_count))
+      : 0;
+    const initialAttPaidLeave =
+      record.attendance_paid_leave_days_count !== null &&
+      record.attendance_paid_leave_days_count !== undefined
+        ? Math.max(0, Number(record.attendance_paid_leave_days_count))
+        : initialPaidLeave;
     setPaySalForm({
       paid_amount: balance > 0 ? balance.toFixed(2) : '0.00',
+      paid_leave_days_count: String(initialPaidLeave),
       payment_mode: 'UPI',
       payment_date: new Date().toISOString().split('T')[0],
       notes: '',
@@ -598,7 +656,7 @@ export default function ExpensesPage() {
       record.absent_days_count !== null && record.absent_days_count !== undefined
         ? {
             absent: record.absent_days_count ?? 0,
-            paidLeave: record.paid_leave_days_count ?? 0,
+            paidLeave: initialAttPaidLeave,
             leave: record.leave_days_count ?? 0,
           }
         : null
@@ -615,11 +673,18 @@ export default function ExpensesPage() {
           const att = await teacherApi.getTeacherAttendance(targetTeacherId, {
             month_year: record.month_year,
           });
+          const attPaidLv = att.paid_leave_days_count ?? 0;
           setPaySalTeacherAttendance({
             absent: att.absent_days_count ?? 0,
-            paidLeave: att.paid_leave_days_count ?? 0,
+            paidLeave: attPaidLv,
             leave: att.leave_days_count ?? 0,
           });
+          if (!hasStoredPaidLeave) {
+            setPaySalForm((prev) => ({
+              ...prev,
+              paid_leave_days_count: String(attPaidLv),
+            }));
+          }
         } catch (e) {
           console.error('Error fetching teacher attendance counts:', e);
         }
@@ -632,12 +697,19 @@ export default function ExpensesPage() {
     if (!selectedSalRecord) return;
     setSubmitting(true);
     try {
-      await expenseApi.paySalary(selectedSalRecord.id, {
+      const payload = {
         paid_amount: parseFloat(paySalForm.paid_amount),
         payment_mode: paySalForm.payment_mode,
         payment_date: paySalForm.payment_date,
         notes: paySalForm.notes.trim() || null,
-      });
+      };
+      if (selectedSalRecord.employee_type === 'TEACHER') {
+        payload.paid_leave_days_count = Math.max(
+          0,
+          parseInt(paySalForm.paid_leave_days_count, 10) || 0
+        );
+      }
+      await expenseApi.paySalary(selectedSalRecord.id, payload);
       success(`Salary payment recorded via ${paySalForm.payment_mode} for ${selectedSalRecord.employee_name_snapshot}`);
       setPaySalaryModalOpen(false);
       loadSalaries();
@@ -748,10 +820,16 @@ export default function ExpensesPage() {
         const cal = parseMonthYear(s.month_year);
         const absCnt = s.absent_days_count ?? 0;
         const paidLvCnt = s.paid_leave_days_count ?? 0;
+        const attPaidLvCnt = s.attendance_paid_leave_days_count ?? paidLvCnt;
+        const adminAddedPaidLv = s.admin_added_paid_leave_days_count ?? 0;
         const lvCnt = s.leave_days_count ?? 0;
         const holCnt = s.holidays_count ?? 0;
         const unpaidCnt = absCnt + lvCnt;
-        const presCnt = Math.max(0, cal.daysInMonth - (absCnt + paidLvCnt + lvCnt));
+        const presCnt = Math.max(0, cal.daysInMonth - (absCnt + attPaidLvCnt + lvCnt));
+        const paidLeaveTooltip =
+          adminAddedPaidLv !== 0
+            ? `${attPaidLvCnt} paid leave in attendance ${adminAddedPaidLv > 0 ? `+ ${adminAddedPaidLv}` : adminAddedPaidLv} admin`
+            : `${paidLvCnt} paid leave`;
         return (
           <div className="flex flex-col items-center gap-0.5">
             <span
@@ -760,13 +838,16 @@ export default function ExpensesPage() {
                   ? 'bg-rose-100 text-rose-800 border border-rose-300'
                   : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
               }`}
-              title={`${absCnt} absent, ${lvCnt} unpaid leave, ${paidLvCnt} paid leave in ${s.month_year} (${presCnt} / ${cal.daysInMonth} present). Paid leave & holidays are paid days.`}
+              title={`${absCnt} absent, ${lvCnt} unpaid leave, ${paidLeaveTooltip} in ${s.month_year} (${presCnt} / ${cal.daysInMonth} present). Paid leave & holidays are paid days.`}
             >
               {absCnt} abs{lvCnt > 0 ? ` + ${lvCnt} lv` : ''}
             </span>
-            {paidLvCnt > 0 && (
+            {(paidLvCnt > 0 || adminAddedPaidLv !== 0) && (
               <span className="text-[10px] text-sky-700 font-medium">
                 {paidLvCnt} paid leave
+                {adminAddedPaidLv !== 0
+                  ? ` (${attPaidLvCnt} att ${adminAddedPaidLv > 0 ? `+ ${adminAddedPaidLv}` : adminAddedPaidLv} admin)`
+                  : ''}
               </span>
             )}
             {holCnt > 0 && (
@@ -1486,13 +1567,14 @@ export default function ExpensesPage() {
                 value={salForm.base_salary}
                 onChange={(e) => {
                   const bVal = e.target.value;
+                  const editedPaidLv = Math.max(0, parseInt(salForm.paid_leave_days_count, 10) || 0);
                   const calc = calculatePayableSalary(
                     bVal,
                     salForm.month_year,
                     salTeacherAttendance?.absent ?? 0,
                     salForm.holidays_count,
                     salTeacherAttendance?.leave ?? 0,
-                    salTeacherAttendance?.paidLeave ?? 0
+                    editedPaidLv
                   );
                   setSalForm((prev) => ({
                     ...prev,
@@ -1518,13 +1600,14 @@ export default function ExpensesPage() {
                 value={salForm.holidays_count}
                 onChange={(e) => {
                   const hVal = e.target.value;
+                  const editedPaidLv = Math.max(0, parseInt(salForm.paid_leave_days_count, 10) || 0);
                   const calc = calculatePayableSalary(
                     salForm.base_salary,
                     salForm.month_year,
                     salTeacherAttendance?.absent ?? 0,
                     hVal,
                     salTeacherAttendance?.leave ?? 0,
-                    salTeacherAttendance?.paidLeave ?? 0
+                    editedPaidLv
                   );
                   setSalForm((prev) => ({
                     ...prev,
@@ -1544,16 +1627,37 @@ export default function ExpensesPage() {
           {/* Teacher Attendance & Salary Auto-calculation Breakdown Card */}
           {salForm.employee_type === 'TEACHER' && (() => {
             const absCnt = salTeacherAttendance?.absent ?? 0;
-            const paidLvCnt = salTeacherAttendance?.paidLeave ?? 0;
+            const attPaidLvCnt = salTeacherAttendance?.paidLeave ?? 0;
             const lvCnt = salTeacherAttendance?.leave ?? 0;
+            const editedPaidLvCnt = Math.max(0, parseInt(salForm.paid_leave_days_count, 10) || 0);
+            const adminDeltaPaidLv = editedPaidLvCnt - attPaidLvCnt;
+            const paidLeaveBreakupText = formatPaidLeaveBreakup(editedPaidLvCnt, attPaidLvCnt);
             const calc = calculatePayableSalary(
               salForm.base_salary,
               salForm.month_year,
               absCnt,
               salForm.holidays_count,
               lvCnt,
-              paidLvCnt
+              editedPaidLvCnt
             );
+            const handleSalPaidLeaveChange = (rawVal) => {
+              const sanitized = sanitizeNonNegativeDays(rawVal);
+              const nextPaidLv = Math.max(0, parseInt(sanitized, 10) || 0);
+              const nextCalc = calculatePayableSalary(
+                salForm.base_salary,
+                salForm.month_year,
+                absCnt,
+                salForm.holidays_count,
+                lvCnt,
+                nextPaidLv
+              );
+              setSalForm((prev) => ({
+                ...prev,
+                paid_leave_days_count: sanitized,
+                salary_amount: nextCalc.payable.toFixed(2),
+                paid_amount: nextCalc.payable.toFixed(2),
+              }));
+            };
             return (
               <div className="p-3 bg-gradient-to-br from-indigo-50/70 to-purple-50/70 border border-indigo-200 rounded-xl space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1573,9 +1677,12 @@ export default function ExpensesPage() {
                     >
                       {absCnt} absent + {lvCnt} leave
                     </span>
-                    {paidLvCnt > 0 && (
+                    {(editedPaidLvCnt > 0 || attPaidLvCnt > 0) && (
                       <span className="px-2 py-0.5 rounded-full font-bold text-[11px] bg-sky-100 text-sky-800 border border-sky-300">
-                        {paidLvCnt} paid leave
+                        {editedPaidLvCnt} paid leave
+                        {adminDeltaPaidLv !== 0
+                          ? ` (${attPaidLvCnt} att ${adminDeltaPaidLv > 0 ? `+ ${adminDeltaPaidLv}` : `- ${Math.abs(adminDeltaPaidLv)}`} admin)`
+                          : ''}
                       </span>
                     )}
                     <Button
@@ -1588,6 +1695,48 @@ export default function ExpensesPage() {
                     >
                       Auto-calculate
                     </Button>
+                  </div>
+                </div>
+
+                <div className="bg-white/90 p-2.5 rounded-lg border border-sky-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label
+                      htmlFor="sal-paid-leave-input"
+                      className="block text-[11px] font-bold text-slate-800"
+                    >
+                      Paid Leave Days (Attendance + Extra)
+                    </label>
+                    <span className="text-[10px] text-sky-800 font-medium block mt-0.5">
+                      {paidLeaveBreakupText}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      id="sal-paid-leave-input"
+                      aria-label="Paid Leave Days"
+                      type="number"
+                      min="0"
+                      max="31"
+                      step="1"
+                      value={salForm.paid_leave_days_count}
+                      onChange={(e) => handleSalPaidLeaveChange(e.target.value)}
+                      onBlur={() => {
+                        if (salForm.paid_leave_days_count === '') {
+                          handleSalPaidLeaveChange('0');
+                        }
+                      }}
+                      className="w-20 rounded border border-sky-300 bg-white px-2.5 py-1 text-xs font-mono font-bold text-slate-900 text-right focus:outline-none focus:border-odoo-600 focus:ring-1 focus:ring-odoo-600"
+                    />
+                    {editedPaidLvCnt !== attPaidLvCnt && (
+                      <button
+                        type="button"
+                        onClick={() => handleSalPaidLeaveChange(String(attPaidLvCnt))}
+                        className="text-[10px] font-semibold text-indigo-700 hover:text-indigo-900 underline cursor-pointer"
+                        title={`Reset to attendance default (${attPaidLvCnt})`}
+                      >
+                        Reset ({attPaidLvCnt})
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1612,9 +1761,14 @@ export default function ExpensesPage() {
                   </div>
                   <div className="bg-white/80 p-2 rounded-lg border border-indigo-100">
                     <span className="text-slate-500 block text-[10px]">Paid Leave</span>
-                    <span className="font-mono font-bold text-sky-700">
+                    <span className="font-mono font-bold text-sky-700 block">
                       {calc.paidLeaveDays} days (₹0)
                     </span>
+                    {adminDeltaPaidLv !== 0 && (
+                      <span className="text-[9px] text-sky-700 font-medium block">
+                        {attPaidLvCnt} att {adminDeltaPaidLv > 0 ? `+ ${adminDeltaPaidLv}` : `- ${Math.abs(adminDeltaPaidLv)}`} admin
+                      </span>
+                    )}
                   </div>
                   <div className="bg-white/80 p-2 rounded-lg border border-indigo-100">
                     <span className="text-slate-500 block text-[10px]">Holidays (Paid)</span>
@@ -1634,7 +1788,7 @@ export default function ExpensesPage() {
                     </span>
                   </div>
                   <div className="text-[10px] text-slate-500">
-                    Payable auto-calculated: ₹{calc.payable.toFixed(2)} ({calc.absentDays} absent + {calc.leaveDays} leave deducted at ₹{calc.perDayRate.toFixed(2)}/day, {calc.paidLeaveDays} paid leave fully paid, {calc.holidays} holidays fully paid)
+                    Payable auto-calculated: ₹{calc.payable.toFixed(2)} ({calc.absentDays} absent + {calc.leaveDays} leave deducted at ₹{calc.perDayRate.toFixed(2)}/day, {paidLeaveBreakupText}, {calc.holidays} holidays fully paid)
                   </div>
                 </div>
               </div>
@@ -1739,38 +1893,114 @@ export default function ExpensesPage() {
           {selectedSalRecord?.employee_type === 'TEACHER' && paySalTeacherAttendance !== null && (() => {
             const cal = parseMonthYear(selectedSalRecord.month_year);
             const absCnt = paySalTeacherAttendance.absent ?? 0;
-            const paidLvCnt = paySalTeacherAttendance.paidLeave ?? 0;
+            const attPaidLvCnt = paySalTeacherAttendance.paidLeave ?? 0;
             const lvCnt = paySalTeacherAttendance.leave ?? 0;
+            const editedPaidLvCnt = Math.max(0, parseInt(paySalForm.paid_leave_days_count, 10) || 0);
+            const adminDeltaPaidLv = editedPaidLvCnt - attPaidLvCnt;
+            const paidLeaveBreakupText = formatPaidLeaveBreakup(editedPaidLvCnt, attPaidLvCnt);
             const unpaidCnt = absCnt + lvCnt;
-            const pres = Math.max(0, cal.daysInMonth - (absCnt + paidLvCnt + lvCnt));
+            const pres = Math.max(0, cal.daysInMonth - (absCnt + attPaidLvCnt + lvCnt));
+            const liveCalc =
+              selectedSalRecord.base_salary != null
+                ? calculatePayableSalary(
+                    selectedSalRecord.base_salary,
+                    selectedSalRecord.month_year,
+                    absCnt,
+                    selectedSalRecord.holidays_count ?? 0,
+                    lvCnt,
+                    editedPaidLvCnt
+                  )
+                : null;
             return (
-              <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
-                <div className="flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-amber-600 shrink-0" />
-                  <div>
-                    <span className="font-bold">
-                      Teacher Attendance ({selectedSalRecord.month_year})
+              <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-lg space-y-2.5 text-xs text-amber-900">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-amber-600 shrink-0" />
+                    <div>
+                      <span className="font-bold">
+                        Teacher Attendance ({selectedSalRecord.month_year})
+                      </span>
+                      <p className="text-[11px] text-amber-800">
+                        {pres} present • {absCnt} absent • {attPaidLvCnt} paid leave • {lvCnt} unpaid leave ({cal.daysInMonth} days)
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-bold text-xs ${
+                        unpaidCnt > 0
+                          ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                          : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                      }`}
+                    >
+                      {unpaidCnt} unpaid {unpaidCnt === 1 ? 'day' : 'days'}
                     </span>
-                    <p className="text-[11px] text-amber-800">
-                      {pres} present • {absCnt} absent • {paidLvCnt} paid leave • {lvCnt} unpaid leave ({cal.daysInMonth} days)
-                    </p>
+                    {(editedPaidLvCnt > 0 || attPaidLvCnt > 0) && (
+                      <span className="px-2 py-1 rounded-full font-bold text-xs bg-sky-100 text-sky-800 border border-sky-300">
+                        {editedPaidLvCnt} paid lv
+                        {adminDeltaPaidLv !== 0
+                          ? ` (${attPaidLvCnt} att ${adminDeltaPaidLv > 0 ? `+ ${adminDeltaPaidLv}` : `- ${Math.abs(adminDeltaPaidLv)}`} admin)`
+                          : ''}
+                      </span>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`px-2.5 py-1 rounded-full font-bold text-xs ${
-                      unpaidCnt > 0
-                        ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                        : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                    }`}
-                  >
-                    {unpaidCnt} unpaid {unpaidCnt === 1 ? 'day' : 'days'}
-                  </span>
-                  {paidLvCnt > 0 && (
-                    <span className="px-2 py-1 rounded-full font-bold text-xs bg-sky-100 text-sky-800 border border-sky-300">
-                      {paidLvCnt} paid lv
+
+                <div className="bg-white/90 p-2 rounded border border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label
+                      htmlFor="pay-sal-paid-leave-input"
+                      className="block text-[11px] font-bold text-slate-800"
+                    >
+                      Paid Leave Days (Attendance + Extra)
+                    </label>
+                    <span className="text-[10px] text-sky-800 font-medium block mt-0.5">
+                      {paidLeaveBreakupText}
                     </span>
-                  )}
+                    {liveCalc && (
+                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                        Payable: ₹{liveCalc.payable.toFixed(2)} ({liveCalc.absentDays} absent + {liveCalc.leaveDays} leave deducted, {liveCalc.holidays} holidays paid)
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      id="pay-sal-paid-leave-input"
+                      aria-label="Paid Leave Days"
+                      type="number"
+                      min="0"
+                      max="31"
+                      step="1"
+                      value={paySalForm.paid_leave_days_count}
+                      onChange={(e) =>
+                        setPaySalForm((prev) => ({
+                          ...prev,
+                          paid_leave_days_count: sanitizeNonNegativeDays(e.target.value),
+                        }))
+                      }
+                      onBlur={() => {
+                        if (paySalForm.paid_leave_days_count === '') {
+                          setPaySalForm((prev) => ({ ...prev, paid_leave_days_count: '0' }));
+                        }
+                      }}
+                      className="w-20 rounded border border-amber-300 bg-white px-2 py-1 text-xs font-mono font-bold text-slate-900 text-right focus:outline-none focus:border-odoo-600 focus:ring-1 focus:ring-odoo-600"
+                    />
+                    {editedPaidLvCnt !== attPaidLvCnt && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPaySalForm((prev) => ({
+                            ...prev,
+                            paid_leave_days_count: String(attPaidLvCnt),
+                          }))
+                        }
+                        className="text-[10px] font-semibold text-indigo-700 hover:text-indigo-900 underline cursor-pointer"
+                        title={`Reset to attendance default (${attPaidLvCnt})`}
+                      >
+                        Reset ({attPaidLvCnt})
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );

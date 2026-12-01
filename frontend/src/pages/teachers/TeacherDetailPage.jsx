@@ -2079,9 +2079,12 @@ export default function TeacherDetailPage() {
                                   {s.absent_days_count} {s.absent_days_count === 1 ? 'day' : 'days'}
                                   {(s.leave_days_count ?? 0) > 0 ? ` + ${s.leave_days_count} lv` : ''}
                                 </span>
-                                {(s.paid_leave_days_count ?? 0) > 0 && (
+                                {((s.paid_leave_days_count ?? 0) > 0 || (s.admin_added_paid_leave_days_count ?? 0) !== 0) && (
                                   <span className="text-[10px] text-sky-700 font-medium">
-                                    {s.paid_leave_days_count} paid lv
+                                    {s.paid_leave_days_count ?? 0} paid lv
+                                    {(s.admin_added_paid_leave_days_count ?? 0) !== 0
+                                      ? ` (${s.attendance_paid_leave_days_count ?? 0} att ${s.admin_added_paid_leave_days_count > 0 ? `+ ${s.admin_added_paid_leave_days_count}` : `- ${Math.abs(s.admin_added_paid_leave_days_count)}`} admin)`
+                                      : ''}
                                   </span>
                                 )}
                               </div>

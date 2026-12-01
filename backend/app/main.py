@@ -112,6 +112,7 @@ async def lifespan(app: FastAPI):
             await conn.execute(text("ALTER TABLE institute_settings ADD COLUMN IF NOT EXISTS iso_certification VARCHAR(150);"))
             await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(30);"))
             await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_phone ON users(phone);"))
+            await conn.execute(text("ALTER TABLE salary_records ADD COLUMN IF NOT EXISTS paid_leave_days_count INTEGER;"))
         except Exception:
             pass
     

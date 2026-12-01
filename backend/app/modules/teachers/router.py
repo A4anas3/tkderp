@@ -43,6 +43,7 @@ from app.modules.admissions.models import Admission, AdmissionItem
 from app.modules.payments.models import Payment, PaymentAllocation, Refund
 from app.modules.students.models import Student
 from app.modules.expenses.models import SalaryRecord
+from app.modules.expenses.schemas import resolve_paid_leave_split
 from app.modules.expenses.schemas import SalaryRecordResponse
 from app.database.models import AuditLog
 from app.modules.reports.ledger_queries import (
@@ -2120,6 +2121,9 @@ async def get_teacher_salary_history(
         for st, cnt in att_rows:
             key = (st or "ABSENT").strip().upper()
             counts[key if key in counts else "ABSENT"] += int(cnt or 0)
+        final_pl, att_pl, admin_pl = resolve_paid_leave_split(
+            r.paid_leave_days_count, counts["PAID_LEAVE"]
+        )
         resp.append(
             SalaryRecordResponse(
                 id=r.id,
@@ -2135,7 +2139,9 @@ async def get_teacher_salary_history(
                 payment_mode=r.payment_mode,
                 notes=r.notes,
                 absent_days_count=counts["ABSENT"],
-                paid_leave_days_count=counts["PAID_LEAVE"],
+                paid_leave_days_count=final_pl,
+                attendance_paid_leave_days_count=att_pl,
+                admin_added_paid_leave_days_count=admin_pl,
                 leave_days_count=counts["LEAVE"],
                 base_salary=r.base_salary,
                 holidays_count=r.holidays_count or 0

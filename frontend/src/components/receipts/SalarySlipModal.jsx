@@ -71,6 +71,25 @@ export default function SalarySlipModal({ isOpen, onClose, slip, salary }) {
     (data.absent_days_count !== null && data.absent_days_count !== undefined);
   const absentDays = Number(data.absent_days_count ?? 0);
   const paidLeaveDays = Number(data.paid_leave_days_count ?? 0);
+  const hasAttPaidLeave =
+    data.attendance_paid_leave_days_count !== null &&
+    data.attendance_paid_leave_days_count !== undefined;
+  const attPaidLeaveDays = hasAttPaidLeave ? Number(data.attendance_paid_leave_days_count) : paidLeaveDays;
+  const adminAddedPaidLeaveDays =
+    data.admin_added_paid_leave_days_count !== null &&
+    data.admin_added_paid_leave_days_count !== undefined
+      ? Number(data.admin_added_paid_leave_days_count)
+      : paidLeaveDays - attPaidLeaveDays;
+  const paidLeaveSplitLabel =
+    adminAddedPaidLeaveDays > 0
+      ? ` (${attPaidLeaveDays} from attendance + ${adminAddedPaidLeaveDays} added by admin)`
+      : adminAddedPaidLeaveDays < 0
+        ? ` (${attPaidLeaveDays} from attendance, ${Math.abs(adminAddedPaidLeaveDays)} reduced by admin)`
+        : '';
+  const paidLeaveShortSplit =
+    adminAddedPaidLeaveDays !== 0
+      ? ` (${attPaidLeaveDays} att ${adminAddedPaidLeaveDays > 0 ? `+ ${adminAddedPaidLeaveDays}` : `- ${Math.abs(adminAddedPaidLeaveDays)}`} admin)`
+      : '';
   const leaveDays = Number(data.leave_days_count ?? 0);
   const holidaysCount = Number(data.holidays_count ?? 0);
   const calendarDays = Number(data.calendar_days || 30);
@@ -199,7 +218,7 @@ export default function SalarySlipModal({ isOpen, onClose, slip, salary }) {
                 {' '}
                 • {absentDays} Absent
                 {' '}
-                • {paidLeaveDays} Paid Leave
+                • {paidLeaveDays} Paid Leave{paidLeaveShortSplit}
                 {' '}
                 • {leaveDays} Unpaid Leave
                 {holidaysCount > 0 ? ` • ${holidaysCount} Paid Holiday${holidaysCount === 1 ? '' : 's'}` : ''}
@@ -237,7 +256,7 @@ export default function SalarySlipModal({ isOpen, onClose, slip, salary }) {
                 {showAbsentRow && (
                   <tr>
                     <td className="p-2 border-r border-slate-200 text-slate-700">
-                      Attendance Breakup ({calendarDays}-day calendar month): {absentDays} Absent, {paidLeaveDays} Paid Leave, {leaveDays} Unpaid Leave
+                      Attendance Breakup ({calendarDays}-day calendar month): {absentDays} Absent, {paidLeaveDays} Paid Leave{paidLeaveSplitLabel}, {leaveDays} Unpaid Leave
                       {holidaysCount > 0 ? ` • ${holidaysCount} Paid Holiday${holidaysCount === 1 ? '' : 's'}` : ''}
                     </td>
                     <td className="p-2 text-right font-mono font-bold text-black">
