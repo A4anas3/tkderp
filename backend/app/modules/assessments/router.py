@@ -1,4 +1,6 @@
 import uuid
+import json
+import logging
 from datetime import date
 from decimal import Decimal
 from typing import Optional, List
@@ -22,7 +24,7 @@ from app.common.teacher_scope import (
     get_teacher_subject_ids,
     is_active_student_of_teacher,
 )
-from app.database.models import User, Teacher, Subject, Batch, Student
+from app.database.models import User, Teacher, Subject, Batch, Student, AuditLog
 from app.modules.assessments.models import Assessment, StudentMark
 from app.modules.assessments.schemas import (
     AssessmentCreate, AssessmentUpdate, AssessmentResponse,
@@ -31,6 +33,7 @@ from app.modules.assessments.schemas import (
 from app.common.pagination import PageResponse
 
 router = APIRouter(prefix="/api/assessments", tags=["Assessments & Marks"])
+logger = logging.getLogger("app.assessments")
 
 
 def _calculate_grade(pct: Decimal) -> str:
@@ -189,7 +192,11 @@ async def create_assessment(
     await db.refresh(assessment)
     await invalidate_assessment_cache()
 
-    return AssessmentResponse(
+    assessment_id_val = assessment.id
+    assessment_name_val = assessment.name
+    subject_id_val = str(assessment.subject_id)
+    subject_name_val = sub.name
+    resp = AssessmentResponse(
         id=assessment.id,
         name=assessment.name,
         description=assessment.description,
@@ -206,6 +213,29 @@ async def create_assessment(
         average_percentage=None,
         created_at=assessment.created_at
     )
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="ASSESSMENT_CREATED",
+                entity_type="ASSESSMENT",
+                entity_id=assessment_id_val,
+                details=json.dumps({
+                    "assessment_id": str(assessment_id_val),
+                    "name": assessment_name_val,
+                    "subject_id": subject_id_val,
+                    "subject_name": subject_name_val,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for ASSESSMENT_CREATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after ASSESSMENT_CREATED audit failure")
+    return resp
 
 
 async def _ensure_teacher_assessment_access(
@@ -356,6 +386,29 @@ async def record_student_marks(
                 created_at=sm.created_at
             )
         )
+
+    assessment_id_val = a.id
+    marks_count = len(res_list)
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="MARKS_RECORDED",
+                entity_type="ASSESSMENT",
+                entity_id=assessment_id_val,
+                details=json.dumps({
+                    "assessment_id": str(assessment_id_val),
+                    "marks_recorded_count": marks_count,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for MARKS_RECORDED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after MARKS_RECORDED audit failure")
 
     return res_list
 

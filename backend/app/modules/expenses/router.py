@@ -1,6 +1,7 @@
 import uuid
 import json
 import calendar
+import logging
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional, Union
@@ -29,6 +30,7 @@ from app.modules.expenses.schemas import (
 from app.common.pagination import PaginationParams, PageResponse
 
 router = APIRouter(prefix="/api/expenses", tags=["Expenses & Salaries"])
+logger = logging.getLogger("app.expenses")
 
 # --- Categories ---
 @router.get("/categories", response_model=Union[PageResponse[ExpenseCategoryResponse], list[ExpenseCategoryResponse]])
@@ -83,8 +85,31 @@ async def create_expense_category(
     db.add(cat)
     await db.commit()
     await db.refresh(cat)
+    resp = ExpenseCategoryResponse.model_validate(cat)
+    cat_id_val = cat.id
+    cat_name_val = cat.name
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="EXPENSE_CATEGORY_CREATED",
+                entity_type="EXPENSE_CATEGORY",
+                entity_id=cat_id_val,
+                details=json.dumps({
+                    "category_id": str(cat_id_val),
+                    "name": cat_name_val,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for EXPENSE_CATEGORY_CREATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after EXPENSE_CATEGORY_CREATED audit failure")
     await invalidate_expense_and_salary_cache()
-    return cat
+    return resp
 
 # --- Daily Expenses ---
 @router.get("", response_model=ExpensePageResponse)
@@ -479,7 +504,11 @@ async def create_salary_record(
         )
         abs_count = cnt_res.scalar() or 0
 
-    return SalaryRecordResponse(
+    record_id_val = record.id
+    teacher_id_val = str(tid) if tid else (str(record.employee_id) if record.employee_id else None)
+    month_year_val = record.month_year
+    amount_val = str(record.salary_amount)
+    resp = SalaryRecordResponse(
         id=record.id,
         employee_id=record.employee_id,
         employee_type=record.employee_type,
@@ -496,6 +525,29 @@ async def create_salary_record(
         base_salary=record.base_salary,
         holidays_count=record.holidays_count or 0
     )
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="SALARY_RECORD_CREATED",
+                entity_type="SALARY_RECORD",
+                entity_id=record_id_val,
+                details=json.dumps({
+                    "record_id": str(record_id_val),
+                    "teacher_id": teacher_id_val,
+                    "month_year": month_year_val,
+                    "amount": amount_val,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for SALARY_RECORD_CREATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after SALARY_RECORD_CREATED audit failure")
+    return resp
 
 @router.post("/salaries/{record_id}/pay", response_model=SalaryRecordResponse)
 async def pay_salary(

@@ -1,5 +1,6 @@
 import uuid
 import json
+import logging
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Optional, List
@@ -44,6 +45,8 @@ from app.modules.ledger.service import (
     update_student_green_card_status, cancel_admission_service, revoke_admission_service,
     restore_admission_service, renew_admission_items_service, waive_due_service
 )
+
+logger = logging.getLogger("app.admissions")
 
 async def update_student_green_card_flag(student_id: uuid.UUID, db: AsyncSession) -> None:
     """
@@ -1157,6 +1160,14 @@ async def update_admission_gst(
     if not admission:
         raise HTTPException(status_code=404, detail="Admission invoice not found")
 
+    old_gst = {
+        "gst_enabled": admission.gst_enabled,
+        "gst_rate": str(admission.gst_rate),
+        "gst_number": getattr(admission, "gst_number", None),
+        "gst_amount": str(admission.gst_amount),
+        "total_payable": str(admission.total_payable),
+    }
+
     admission.gst_enabled = payload.gst_enabled
     if payload.gst_rate is not None:
         admission.gst_rate = payload.gst_rate
@@ -1191,11 +1202,43 @@ async def update_admission_gst(
     db.add(admission)
     await db.commit()
     await db.refresh(admission)
+    resp = AdmissionResponse.model_validate(admission)
+    admission_id_val = admission.id
+    student_id_val = admission.student_id
+    new_gst = {
+        "gst_enabled": admission.gst_enabled,
+        "gst_rate": str(admission.gst_rate),
+        "gst_number": getattr(admission, "gst_number", None),
+        "gst_amount": str(admission.gst_amount),
+        "total_payable": str(admission.total_payable),
+    }
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="ADMISSION_GST_UPDATED",
+                entity_type="ADMISSION",
+                entity_id=admission_id_val,
+                details=json.dumps({
+                    "admission_id": str(admission_id_val),
+                    "student_id": str(student_id_val),
+                    "old": old_gst,
+                    "new": new_gst,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for ADMISSION_GST_UPDATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after ADMISSION_GST_UPDATED audit failure")
     await invalidate_payment_and_refund_cache(
-        student_id=admission.student_id,
-        admission_id=admission.id,
+        student_id=student_id_val,
+        admission_id=admission_id_val,
     )
-    return admission
+    return resp
 
 @router.post("/{admission_id}/cancel", response_model=AdmissionResponse)
 async def cancel_admission(

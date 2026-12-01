@@ -8,6 +8,7 @@ from decimal import Decimal
 from datetime import datetime, timezone, date, timedelta
 from typing import Optional, List, Union
 import json
+import logging
 import uuid
 import os
 import io
@@ -58,6 +59,8 @@ from app.common.teacher_scope import (
     active_demo_filter,
 )
 from app.core.dependencies import require_cashier_or_admin, require_staff, require_admin
+
+logger = logging.getLogger("app.students")
 from app.storage.base import get_storage_provider
 from app.common.pagination import PageResponse
 from app.modules.verification.router import _get_active_demos_for_student
@@ -835,7 +838,9 @@ async def create_student_demo(
         ]
 
     first_item = demo_items[0]
-    return await create_enquiry_with_demos(
+    student_id_val = student.id
+    student_code_val = student.student_code
+    resp = await create_enquiry_with_demos(
         db=db,
         current_user=user,
         linked_student=student,
@@ -852,6 +857,32 @@ async def create_student_demo(
         is_demo_request=True,
         audit_action="DEMO_CREATED",
     )
+    try:
+        demo_subjects = [d.subject_name_snapshot for d in (resp.demo_items or []) if d.subject_name_snapshot]
+        demo_dates = [str(d.demo_start_date) for d in (resp.demo_items or []) if d.demo_start_date]
+        db.add(
+            AuditLog(
+                user_id=user.id,
+                action="STUDENT_DEMO_CREATED",
+                entity_type="STUDENT",
+                entity_id=student_id_val,
+                details=json.dumps({
+                    "student_id": str(student_id_val),
+                    "student_code": student_code_val,
+                    "enquiry_id": str(resp.id),
+                    "demo_subject": ", ".join(demo_subjects) if demo_subjects else resp.interested_subject,
+                    "demo_date": demo_dates[0] if demo_dates else (str(resp.demo_start_date) if resp.demo_start_date else None),
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for STUDENT_DEMO_CREATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after STUDENT_DEMO_CREATED audit failure")
+    return resp
 
 @router.get("/{student_id}/audit", response_model=PageResponse[AuditLogResponse])
 async def get_student_audit_alias(
@@ -1233,6 +1264,7 @@ async def _compress_and_store_student_photo(file: UploadFile, filename: str) -> 
 @router.post("/upload-photo")
 async def upload_student_photo_standalone(
     file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
     user = Depends(require_cashier_or_admin)
 ):
     """
@@ -1241,10 +1273,32 @@ async def upload_student_photo_standalone(
     """
     filename = f"temp_{uuid.uuid4().hex[:12]}.jpg"
     photo_url, size_bytes = await _compress_and_store_student_photo(file, filename)
-    return {
+    resp = {
         "photo_url": photo_url,
         "size_kb": round(size_bytes / 1024, 2)
     }
+    try:
+        db.add(
+            AuditLog(
+                user_id=user.id,
+                action="STUDENT_PHOTO_UPLOADED",
+                entity_type="STUDENT",
+                entity_id=None,
+                details=json.dumps({
+                    "student_id": None,
+                    "student_code": None,
+                    "file_name": filename,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for STUDENT_PHOTO_UPLOADED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after STUDENT_PHOTO_UPLOADED audit failure")
+    return resp
 
 @router.post("/{student_id}/photo", response_model=StudentResponse)
 async def upload_student_photo(
@@ -1266,8 +1320,32 @@ async def upload_student_photo(
     student.photo_url = photo_url
     await db.commit()
     await db.refresh(student)
-    await invalidate_student_cache(student.id)
-    return StudentResponse.model_validate(student)
+    resp = StudentResponse.model_validate(student)
+    student_id_val = student.id
+    student_code_val = student.student_code
+    try:
+        db.add(
+            AuditLog(
+                user_id=user.id,
+                action="STUDENT_PHOTO_UPLOADED",
+                entity_type="STUDENT",
+                entity_id=student_id_val,
+                details=json.dumps({
+                    "student_id": str(student_id_val),
+                    "student_code": student_code_val,
+                    "file_name": filename,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for STUDENT_PHOTO_UPLOADED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after STUDENT_PHOTO_UPLOADED audit failure")
+    await invalidate_student_cache(student_id_val)
+    return resp
 
 @router.get("/{student_id}/last-fee-period")
 @router.get("/{student_id}/last-batch-period")

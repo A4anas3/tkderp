@@ -1,4 +1,6 @@
 import uuid
+import json
+import logging
 from typing import Optional, Union
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,10 +10,11 @@ from app.core.cache import TTL_LONG, cache_get, cache_set, invalidate_green_card
 from app.common.pagination import PaginationParams, PageResponse
 from app.database.session import get_db
 from app.core.dependencies import require_cashier_or_admin, require_admin
-from app.database.models import GreenCardProduct, User
+from app.database.models import GreenCardProduct, User, AuditLog
 from app.modules.green_card.schemas import GreenCardCreate, GreenCardUpdate, GreenCardResponse
 
 router = APIRouter(prefix="/api/green-card", tags=["Green Card"])
+logger = logging.getLogger("app.green_card")
 
 @router.get("", response_model=Union[PageResponse[GreenCardResponse], list[GreenCardResponse]])
 async def list_green_cards(
@@ -77,8 +80,35 @@ async def create_green_card(
     db.add(product)
     await db.commit()
     await db.refresh(product)
+    resp = GreenCardResponse.model_validate(product)
+    card_id_val = product.id
+    card_name = product.name
+    validity_days_val = product.validity_days
+    price_val = str(product.price)
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="GREEN_CARD_CREATED",
+                entity_type="GREEN_CARD",
+                entity_id=card_id_val,
+                details=json.dumps({
+                    "card_id": str(card_id_val),
+                    "name": card_name,
+                    "validity_days": validity_days_val,
+                    "price": price_val,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for GREEN_CARD_CREATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after GREEN_CARD_CREATED audit failure")
     await invalidate_green_card_cache()
-    return product
+    return resp
 
 @router.put("/{card_id}", response_model=GreenCardResponse)
 async def update_green_card(
@@ -93,10 +123,39 @@ async def update_green_card(
         raise HTTPException(status_code=404, detail="Green Card product not found")
 
     update_data = payload.model_dump(exclude_unset=True)
+    changed_fields = {}
     for field, val in update_data.items():
+        old_val = getattr(product, field, None)
+        if old_val != val:
+            changed_fields[field] = {
+                "old": str(old_val) if old_val is not None else None,
+                "new": str(val) if val is not None else None,
+            }
         setattr(product, field, val)
 
     await db.commit()
     await db.refresh(product)
+    resp = GreenCardResponse.model_validate(product)
+    card_id_val = product.id
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="GREEN_CARD_UPDATED",
+                entity_type="GREEN_CARD",
+                entity_id=card_id_val,
+                details=json.dumps({
+                    "card_id": str(card_id_val),
+                    "changed_fields": changed_fields,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for GREEN_CARD_UPDATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after GREEN_CARD_UPDATED audit failure")
     await invalidate_green_card_cache()
-    return product
+    return resp

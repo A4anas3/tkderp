@@ -516,6 +516,11 @@ async def update_subject(
     elif "teacher_name" in update_data:
         update_data.pop("teacher_name")
 
+    old_values = {
+        field: getattr(subject, field, None)
+        for field in set(update_data.keys()) | {"teacher_name_snapshot"}
+    }
+
     if "teacher_id" in update_data:
         if update_data["teacher_id"]:
             t_res = await db.execute(select(Teacher).where(Teacher.id == update_data["teacher_id"]))
@@ -531,7 +536,40 @@ async def update_subject(
     for field, val in update_data.items():
         setattr(subject, field, val)
 
+    changed_fields = {}
+    for field, old_val in old_values.items():
+        new_val = getattr(subject, field, None)
+        if old_val != new_val:
+            changed_fields[field] = {
+                "old": str(old_val) if old_val is not None else None,
+                "new": str(new_val) if new_val is not None else None,
+            }
+
     await db.commit()
     await db.refresh(subject)
+    resp = SubjectResponse.model_validate(subject)
+    subject_id_val = subject.id
+    subject_code_val = subject.subject_code
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="SUBJECT_UPDATED",
+                entity_type="SUBJECT",
+                entity_id=subject_id_val,
+                details=json.dumps({
+                    "subject_id": str(subject_id_val),
+                    "subject_code": subject_code_val,
+                    "changed_fields": changed_fields,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for SUBJECT_UPDATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after SUBJECT_UPDATED audit failure")
     await invalidate_subject_cache()
-    return subject
+    return resp

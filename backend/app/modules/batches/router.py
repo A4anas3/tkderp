@@ -1,4 +1,6 @@
 import uuid
+import json
+import logging
 from decimal import Decimal
 from typing import Optional, List, Dict, Any
 from datetime import date, timedelta
@@ -10,7 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.core.cache import TTL_LONG, TTL_MEDIUM, cache_get, cache_set, invalidate_batch_cache, make_cache_key
 from app.database.session import get_db
 from app.core.dependencies import require_cashier_or_admin, require_admin
-from app.database.models import Batch, BatchSubject, Teacher, Subject, AdmissionItem, Admission, User
+from app.database.models import Batch, BatchSubject, Teacher, Subject, AdmissionItem, Admission, User, AuditLog
 from app.modules.batches.schemas import (
     BatchCreate, BatchUpdate, BatchResponse, BatchSubjectResponse,
     BatchActiveSummaryResponse, BatchSubjectActiveSummaryItem
@@ -20,6 +22,7 @@ from app.common.active_student import active_student_subject_filter, today_kolka
 from app.common.schedule_helper import schedules_overlap, check_hall_clash
 
 router = APIRouter(prefix="/api/batches", tags=["Batches"])
+logger = logging.getLogger("app.batches")
 
 @router.get("/active-summary", response_model=List[BatchActiveSummaryResponse])
 async def get_batches_active_summary(
@@ -459,7 +462,32 @@ async def create_batch(
 
     await db.commit()
     await invalidate_batch_cache()
-    return await get_batch(batch.id, db, current_user)
+    batch_id_val = batch.id
+    batch_code_val = batch.batch_code
+    batch_name_val = batch.name
+    resp = await get_batch(batch_id_val, db, current_user)
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="BATCH_CREATED",
+                entity_type="BATCH",
+                entity_id=batch_id_val,
+                details=json.dumps({
+                    "batch_id": str(batch_id_val),
+                    "batch_code": batch_code_val,
+                    "name": batch_name_val,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for BATCH_CREATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after BATCH_CREATED audit failure")
+    return resp
 
 @router.get("/{batch_id}", response_model=BatchResponse)
 async def get_batch(
@@ -594,6 +622,20 @@ async def update_batch(
             subject_label=batch.name
         )
 
+    tracked_fields = [
+        "name",
+        "class_category",
+        "hall_number",
+        "schedule",
+        "capacity",
+        "start_date",
+        "end_date",
+        "status",
+        "teacher_id",
+        "teacher_name_snapshot",
+    ]
+    old_values = {f: getattr(batch, f, None) for f in tracked_fields}
+
     if "teacher_id" in update_data and update_data["teacher_id"] != batch.teacher_id:
         if update_data["teacher_id"]:
             t_res = await db.execute(select(Teacher).where(Teacher.id == update_data["teacher_id"]))
@@ -610,6 +652,17 @@ async def update_batch(
     for field in ["name", "class_category", "hall_number", "schedule", "capacity", "start_date", "end_date", "status"]:
         if field in update_data:
             setattr(batch, field, update_data[field])
+
+    changed_fields = {}
+    for f, old_val in old_values.items():
+        new_val = getattr(batch, f, None)
+        if old_val != new_val:
+            changed_fields[f] = {
+                "old": str(old_val) if old_val is not None else None,
+                "new": str(new_val) if new_val is not None else None,
+            }
+    if payload.subjects is not None:
+        changed_fields["subjects"] = {"updated_count": len(payload.subjects)}
 
     if payload.subjects is not None:
         await db.execute(delete(BatchSubject).where(BatchSubject.batch_id == batch_id))
@@ -645,4 +698,26 @@ async def update_batch(
 
     await db.commit()
     await invalidate_batch_cache()
-    return await get_batch(batch.id, db, current_user)
+    batch_id_val = batch.id
+    resp = await get_batch(batch_id_val, db, current_user)
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="BATCH_UPDATED",
+                entity_type="BATCH",
+                entity_id=batch_id_val,
+                details=json.dumps({
+                    "batch_id": str(batch_id_val),
+                    "changed_fields": changed_fields,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for BATCH_UPDATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after BATCH_UPDATED audit failure")
+    return resp

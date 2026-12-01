@@ -1,5 +1,7 @@
 import io
 import os
+import json
+import logging
 import uuid
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
@@ -15,6 +17,7 @@ from app.core.dependencies import require_cashier_or_admin, require_admin
 from app.modules.uploads.router import extract_storage_key, serve_storage_file
 from app.storage.base import get_storage_provider
 from app.modules.settings.models import InstituteSetting
+from app.modules.audit.models import AuditLog
 from app.modules.settings.schemas import (
     InstituteSettingsResponse,
     InstituteSettingsUpdate,
@@ -23,6 +26,7 @@ from app.modules.settings.schemas import (
 
 router = APIRouter(prefix="/api/settings", tags=["Institute Settings"])
 public_router = APIRouter(tags=["Institute Settings"])
+logger = logging.getLogger("app.settings")
 
 DEFAULT_GSTIN = "09AAACT1234F1Z5"
 DEFAULT_GST_RATE = Decimal("18.00")
@@ -159,6 +163,18 @@ async def update_institute_settings(
     Stored persistently in database so they can be reused across all fee slips & invoices.
     """
     setting = await _get_or_create_settings(db)
+    tracked_fields = [
+        "gstin",
+        "gst_rate",
+        "institute_name",
+        "address",
+        "phone",
+        "email",
+        "logo_url",
+        "govt_regd_no",
+        "iso_certification",
+    ]
+    old_values = {f: getattr(setting, f, None) for f in tracked_fields}
 
     if payload.gstin is not None:
         setting.gstin = payload.gstin.strip().upper()
@@ -179,12 +195,42 @@ async def update_institute_settings(
     if "iso_certification" in payload.model_fields_set:
         setting.iso_certification = (payload.iso_certification or "").strip() or None
 
+    changed_fields = {}
+    for f, old_val in old_values.items():
+        new_val = getattr(setting, f, None)
+        if old_val != new_val:
+            changed_fields[f] = {
+                "old": str(old_val) if old_val is not None else None,
+                "new": str(new_val) if new_val is not None else None,
+            }
+
     setting.updated_by = current_user.id
     db.add(setting)
     await db.commit()
     await db.refresh(setting)
+    resp = InstituteSettingsResponse.model_validate(setting)
+    setting_id_val = setting.id
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="INSTITUTE_SETTINGS_UPDATED",
+                entity_type="SETTINGS",
+                entity_id=setting_id_val,
+                details=json.dumps({
+                    "changed_fields": changed_fields,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for INSTITUTE_SETTINGS_UPDATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after INSTITUTE_SETTINGS_UPDATED audit failure")
     await invalidate_settings_cache()
-    return setting
+    return resp
 
 
 @router.post("/institute/logo", response_model=InstituteSettingsResponse)
@@ -237,8 +283,29 @@ async def upload_institute_logo(
     db.add(setting)
     await db.commit()
     await db.refresh(setting)
+    resp = InstituteSettingsResponse.model_validate(setting)
+    setting_id_val = setting.id
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="INSTITUTE_LOGO_UPLOADED",
+                entity_type="SETTINGS",
+                entity_id=setting_id_val,
+                details=json.dumps({
+                    "file_name": filename,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for INSTITUTE_LOGO_UPLOADED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after INSTITUTE_LOGO_UPLOADED audit failure")
     await invalidate_settings_cache()
-    return setting
+    return resp
 
 
 @router.delete("/institute/logo", response_model=InstituteSettingsResponse)
@@ -250,10 +317,32 @@ async def delete_institute_logo(
     Remove the custom institute logo (Admin only).
     """
     setting = await _get_or_create_settings(db)
+    deleted_file_name = os.path.basename(setting.logo_url) if setting.logo_url else None
     setting.logo_url = None
     setting.updated_by = current_user.id
     db.add(setting)
     await db.commit()
     await db.refresh(setting)
+    resp = InstituteSettingsResponse.model_validate(setting)
+    setting_id_val = setting.id
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="INSTITUTE_LOGO_DELETED",
+                entity_type="SETTINGS",
+                entity_id=setting_id_val,
+                details=json.dumps({
+                    "file_name": deleted_file_name,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for INSTITUTE_LOGO_DELETED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after INSTITUTE_LOGO_DELETED audit failure")
     await invalidate_settings_cache()
-    return setting
+    return resp

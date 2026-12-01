@@ -1,6 +1,7 @@
 import uuid
 import json
 import calendar
+import logging
 import re
 from datetime import date, timedelta
 from typing import Optional, List, Union
@@ -42,6 +43,7 @@ from app.modules.enquiries.schemas import (
 from app.common.pagination import PaginationParams, PageResponse
 
 router = APIRouter(prefix="/api/enquiries", tags=["Enquiries"])
+logger = logging.getLogger("app.enquiries")
 
 
 def _resolve_month_date_range(
@@ -1130,16 +1132,41 @@ async def register_student_before_demo(
     )
     await invalidate_student_cache(student.id)
 
-    return RegisterStudentResponse(
+    student_id_val = student.id
+    student_code_val = student.student_code
+    student_name_val = student.name
+    resp = RegisterStudentResponse(
         success=True,
         already_registered=False,
         multiple_matches=False,
-        student_id=student.id,
-        student_code=student.student_code,
-        student_name=student.name,
+        student_id=student_id_val,
+        student_code=student_code_val,
+        student_name=student_name_val,
         mobile=student.mobile,
-        message=f"Student {student.name} ({student.student_code}) registered successfully"
+        message=f"Student {student_name_val} ({student_code_val}) registered successfully"
     )
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="STUDENT_REGISTERED_BEFORE_DEMO",
+                entity_type="STUDENT",
+                entity_id=student_id_val,
+                details=json.dumps({
+                    "student_id": str(student_id_val),
+                    "student_code": student_code_val,
+                    "name": student_name_val,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for STUDENT_REGISTERED_BEFORE_DEMO")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after STUDENT_REGISTERED_BEFORE_DEMO audit failure")
+    return resp
 
 
 async def create_enquiry_with_demos(
@@ -1413,7 +1440,7 @@ async def create_enquiry(
     resolved_mobile = payload.mobile or (linked_student.mobile if linked_student else None)
     resolved_father_name = payload.father_name or (linked_student.father_name if linked_student else None)
 
-    return await create_enquiry_with_demos(
+    resp = await create_enquiry_with_demos(
         db=db,
         current_user=current_user,
         linked_student=linked_student,
@@ -1432,6 +1459,29 @@ async def create_enquiry(
         is_demo_request=is_demo_request,
         audit_action="DEMO_CREATED" if is_demo_request else None,
     )
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="ENQUIRY_CREATED",
+                entity_type="ENQUIRY",
+                entity_id=resp.id,
+                details=json.dumps({
+                    "enquiry_id": str(resp.id),
+                    "enquiry_code": resp.enquiry_code,
+                    "name": resp.student_name,
+                    "mobile": resp.mobile,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for ENQUIRY_CREATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after ENQUIRY_CREATED audit failure")
+    return resp
 
 
 async def _resolve_single_enquiry_response(
@@ -1575,6 +1625,10 @@ async def update_demo_item_status(
     if not item:
         raise HTTPException(status_code=404, detail="Demo item not found")
 
+    old_status = item.status
+    item_id_val = item.id
+    enquiry_id_val = item.enquiry_id
+
     item.status = payload.status
     if payload.drop_reason:
         item.drop_reason = payload.drop_reason
@@ -1599,7 +1653,31 @@ async def update_demo_item_status(
     await invalidate_demo_and_enquiry_cache(
         student_id=parent_enq.converted_student_id if parent_enq else None
     )
-    return _format_demo_item_response(item, date.today())
+    new_status = item.status
+    resp = _format_demo_item_response(item, date.today())
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="DEMO_STATUS_UPDATED",
+                entity_type="ENQUIRY",
+                entity_id=enquiry_id_val,
+                details=json.dumps({
+                    "enquiry_id": str(enquiry_id_val),
+                    "demo_item_id": str(item_id_val),
+                    "old_status": old_status,
+                    "new_status": new_status,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for DEMO_STATUS_UPDATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after DEMO_STATUS_UPDATED audit failure")
+    return resp
 
 
 @router.put("/{enquiry_id}", response_model=EnquiryResponse)
@@ -1615,6 +1693,10 @@ async def update_enquiry(
         raise HTTPException(status_code=404, detail="Enquiry not found")
 
     update_data = payload.model_dump(exclude_unset=True)
+    old_values = {
+        field: getattr(enquiry, field, None)
+        for field in set(update_data.keys()) | {"demo_deadline"}
+    }
     for field, val in update_data.items():
         setattr(enquiry, field, val)
 
@@ -1624,9 +1706,19 @@ async def update_enquiry(
         else:
             enquiry.demo_deadline = None
 
+    changed_fields = {}
+    for field, old_val in old_values.items():
+        new_val = getattr(enquiry, field, None)
+        if old_val != new_val:
+            changed_fields[field] = {
+                "old": str(old_val) if old_val is not None else None,
+                "new": str(new_val) if new_val is not None else None,
+            }
+
     await db.commit()
     await db.refresh(enquiry)
     await invalidate_demo_and_enquiry_cache(student_id=enquiry.converted_student_id)
+    enquiry_id_val = enquiry.id
 
     today = date.today()
     d_res = await db.execute(
@@ -1638,10 +1730,31 @@ async def update_enquiry(
     d_items = d_res.scalars().all()
     formatted_demo_items = [_format_demo_item_response(d, today) for d in d_items]
 
-    return await _resolve_single_enquiry_response(
+    resp = await _resolve_single_enquiry_response(
         db, enquiry, formatted_demo_items, today,
         include_billing_info=not is_teacher_user(current_user),
     )
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="ENQUIRY_UPDATED",
+                entity_type="ENQUIRY",
+                entity_id=enquiry_id_val,
+                details=json.dumps({
+                    "enquiry_id": str(enquiry_id_val),
+                    "changed_fields": changed_fields,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for ENQUIRY_UPDATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after ENQUIRY_UPDATED audit failure")
+    return resp
 
 
 @router.post("/{enquiry_id}/register-student", response_model=RegisterStudentResponse, status_code=status.HTTP_200_OK)

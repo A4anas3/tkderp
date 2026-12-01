@@ -589,6 +589,7 @@ async def _compress_and_store_teacher_photo(file: UploadFile, filename: str) -> 
 @router.post("/upload-photo")
 async def upload_teacher_photo_standalone(
     file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
     admin = Depends(require_admin)
 ):
     """
@@ -597,10 +598,32 @@ async def upload_teacher_photo_standalone(
     """
     filename = f"temp_tch_{uuid.uuid4().hex[:12]}.jpg"
     photo_url, size_bytes = await _compress_and_store_teacher_photo(file, filename)
-    return {
+    resp = {
         "photo_url": photo_url,
         "size_kb": round(size_bytes / 1024, 2)
     }
+    try:
+        db.add(
+            AuditLog(
+                user_id=admin.id,
+                action="TEACHER_PHOTO_UPLOADED",
+                entity_type="TEACHER",
+                entity_id=None,
+                details=json.dumps({
+                    "teacher_id": None,
+                    "teacher_code": None,
+                    "file_name": filename,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for TEACHER_PHOTO_UPLOADED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after TEACHER_PHOTO_UPLOADED audit failure")
+    return resp
 
 @router.post("/{teacher_id}/photo", response_model=TeacherResponse)
 async def upload_teacher_photo(
@@ -622,8 +645,32 @@ async def upload_teacher_photo(
     teacher.photo_url = photo_url
     await db.commit()
     await db.refresh(teacher)
+    resp = TeacherResponse.model_validate(teacher)
+    teacher_id_val = teacher.id
+    teacher_code_val = teacher.teacher_code
+    try:
+        db.add(
+            AuditLog(
+                user_id=admin.id,
+                action="TEACHER_PHOTO_UPLOADED",
+                entity_type="TEACHER",
+                entity_id=teacher_id_val,
+                details=json.dumps({
+                    "teacher_id": str(teacher_id_val),
+                    "teacher_code": teacher_code_val,
+                    "file_name": filename,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for TEACHER_PHOTO_UPLOADED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after TEACHER_PHOTO_UPLOADED audit failure")
     await invalidate_teacher_cache()
-    return TeacherResponse.model_validate(teacher)
+    return resp
 
 @router.get("/{teacher_id}/roster", response_model=TeacherRosterResponse)
 async def get_teacher_roster(
@@ -1862,11 +1909,13 @@ async def bulk_set_teacher_attendance(
         select(TeacherAttendance)
         .where(TeacherAttendance.teacher_id == teacher_id, TeacherAttendance.month_year == m_year)
     )).scalars().all()
+    removed_count = len(existing_records)
     for er in existing_records:
         await db.delete(er)
         
     input_dates = payload.absent_dates or payload.absent_days or []
     unique_dates = sorted(set(input_dates))
+    added_count = 0
     for d in unique_dates:
         if d.strftime("%Y-%m") != m_year:
             continue
@@ -1879,10 +1928,34 @@ async def bulk_set_teacher_attendance(
             created_by=user.id if hasattr(user, 'id') else None
         )
         db.add(new_rec)
+        added_count += 1
         
     await db.commit()
     await invalidate_expense_and_salary_cache()
-    return await get_teacher_attendance_detail(teacher_id=teacher_id, month_year=m_year, db=db, user=user)
+    resp = await get_teacher_attendance_detail(teacher_id=teacher_id, month_year=m_year, db=db, user=user)
+    try:
+        db.add(
+            AuditLog(
+                user_id=user.id if hasattr(user, 'id') else None,
+                action="TEACHER_ATTENDANCE_BULK_UPDATED",
+                entity_type="TEACHER",
+                entity_id=teacher_id,
+                details=json.dumps({
+                    "teacher_id": str(teacher_id),
+                    "month_year": m_year,
+                    "removed_count": removed_count,
+                    "added_count": added_count,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for TEACHER_ATTENDANCE_BULK_UPDATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after TEACHER_ATTENDANCE_BULK_UPDATED audit failure")
+    return resp
 
 @router.get("/{teacher_id}/salaries", response_model=Union[TeacherSalaryPageResponse, List[SalaryRecordResponse]])
 async def get_teacher_salary_history(

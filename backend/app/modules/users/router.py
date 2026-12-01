@@ -462,5 +462,28 @@ async def reset_password(
     user.password_hash = get_password_hash(req.new_password)
     await revoke_all_user_refresh_tokens(db, user.id)
     await db.commit()
+    target_user_id = user.id
+    target_employee_id = user.employee_id
+    resp = {"success": True, "message": f"Password reset successfully for {target_employee_id}"}
+    try:
+        db.add(
+            AuditLog(
+                user_id=admin.id,
+                action="PASSWORD_RESET",
+                entity_type="USER",
+                entity_id=target_user_id,
+                details=json.dumps({
+                    "user_id": str(target_user_id),
+                    "employee_id": target_employee_id,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for PASSWORD_RESET")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after PASSWORD_RESET audit failure")
     await invalidate_user_cache()
-    return {"success": True, "message": f"Password reset successfully for {user.employee_id}"}
+    return resp
