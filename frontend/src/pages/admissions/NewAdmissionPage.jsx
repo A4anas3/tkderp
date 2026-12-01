@@ -22,6 +22,7 @@ import {
   DollarSign,
   ShieldCheck,
   X,
+  Split,
 } from 'lucide-react';
 import Input from '../../components/common/Input';
 import Select from '../../components/common/Select';
@@ -42,6 +43,10 @@ import QuickStudentModal from '../../components/modals/QuickStudentModal';
 import AdmissionReceiptModal from '../../components/receipts/AdmissionReceiptModal';
 import { computeRollingCycle, formatValidityDuration, computeDaysRemaining, computeDaysRemainingForPeriods, formatIndianDate, parseLocalDate } from '../../utils/dateCycleUtils';
 import { cleanMobileInput } from '../../utils/phoneUtils';
+import {
+  PAYMENT_MODE_OPTIONS,
+  formatPaymentModeSummary,
+} from '../../utils/paymentModeUtils';
 
 export default function NewAdmissionPage() {
   const navigate = useNavigate();
@@ -126,6 +131,10 @@ export default function NewAdmissionPage() {
   const [paymentRef, setPaymentRef] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
   const [notes, setNotes] = useState('');
+
+  // Split payment mode state
+  const [isSplitMode, setIsSplitMode] = useState(false);
+  const [splitParts, setSplitParts] = useState([]);
 
   // Live Backend Calculation Preview
   const [calculation, setCalculation] = useState(null);
@@ -862,6 +871,24 @@ export default function NewAdmissionPage() {
       return;
     }
 
+    if (effectiveSplitMode) {
+      if (splitParts.length < 2) {
+        error('Split payment requires at least 2 payment mode lines');
+        return;
+      }
+      for (const pt of splitParts) {
+        const ptAmt = Math.round((parseFloat(pt.amount) || 0) * 100) / 100;
+        if (!pt.mode || ptAmt <= 0) {
+          error('Every split payment line must have a valid mode and amount greater than zero');
+          return;
+        }
+      }
+      if (Math.abs(splitRemainingDiff) >= 0.005) {
+        error(`Split parts total (₹${splitPartsSum.toFixed(2)}) must equal payment total (₹${targetPayAmount.toFixed(2)})`);
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       const hasGc = items.some((i) => i.item_type === 'GREEN_CARD');
@@ -924,14 +951,28 @@ export default function NewAdmissionPage() {
         : (customPaidAmount !== '' ? Math.min(totalPayableAmount, Math.max(0, parseFloat(customPaidAmount) || 0)) : 0);
       const balanceDueAmount = Math.max(0, totalPayableAmount - actualPaidAmount);
 
-      const initialPaymentPayload = actualPaidAmount > 0 ? {
-        amount: actualPaidAmount,
-        payment_mode: paymentMode,
-        transaction_reference: paymentRef.trim() || null,
-        notes: paymentNotes.trim() || (balanceDueAmount > 0
-          ? `Partial payment of ₹${actualPaidAmount.toFixed(2)} at admission (Remaining Due: ₹${balanceDueAmount.toFixed(2)})`
-          : 'Full course fee payment at admission'),
-      } : null;
+      const initialPaymentPayload = actualPaidAmount > 0 ? (
+        effectiveSplitMode ? {
+          amount: Math.round(actualPaidAmount * 100) / 100,
+          payment_mode: 'SPLIT',
+          transaction_reference: null,
+          notes: paymentNotes.trim() || (balanceDueAmount > 0
+            ? `Partial payment of ₹${actualPaidAmount.toFixed(2)} at admission (Remaining Due: ₹${balanceDueAmount.toFixed(2)})`
+            : 'Full course fee payment at admission'),
+          parts: splitParts.map((pt) => ({
+            mode: pt.mode,
+            amount: Math.round(parseFloat(pt.amount) * 100) / 100,
+            reference: pt.reference?.trim() || null,
+          })),
+        } : {
+          amount: actualPaidAmount,
+          payment_mode: paymentMode,
+          transaction_reference: paymentRef.trim() || null,
+          notes: paymentNotes.trim() || (balanceDueAmount > 0
+            ? `Partial payment of ₹${actualPaidAmount.toFixed(2)} at admission (Remaining Due: ₹${balanceDueAmount.toFixed(2)})`
+            : 'Full course fee payment at admission'),
+        }
+      ) : null;
 
       const payload = {
         student_id: studentId,
@@ -983,6 +1024,70 @@ export default function NewAdmissionPage() {
     ? totalPayableAmount
     : (customPaidAmount !== '' ? Math.min(totalPayableAmount, Math.max(0, parseFloat(customPaidAmount) || 0)) : 0);
   const balanceDueAmount = Math.max(0, totalPayableAmount - actualPaidAmount);
+
+  // Split payment calculations (applies to the amount being collected NOW)
+  const collectingPaymentNow = actualPaidAmount > 0;
+  const targetPayAmount = collectingPaymentNow
+    ? Math.round(actualPaidAmount * 100) / 100
+    : 0;
+  const effectiveSplitMode = isSplitMode && collectingPaymentNow;
+  const splitPartsSum = effectiveSplitMode
+    ? Math.round(
+        splitParts.reduce((acc, pt) => {
+          const val = parseFloat(pt.amount);
+          return acc + (isNaN(val) || val <= 0 ? 0 : Math.round(val * 100) / 100);
+        }, 0) * 100
+      ) / 100
+    : 0;
+  const splitRemainingDiff = Math.round((targetPayAmount - splitPartsSum) * 100) / 100;
+  const areSplitPartsValid =
+    splitParts.length >= 2 &&
+    splitParts.every((pt) => {
+      const val = parseFloat(pt.amount);
+      return Boolean(pt.mode) && !isNaN(val) && Math.round(val * 100) / 100 > 0;
+    });
+  const isSplitReadyToSubmit =
+    !effectiveSplitMode || (areSplitPartsValid && Math.abs(splitRemainingDiff) < 0.005);
+
+  const handleEnableSplitMode = () => {
+    const secondMode = paymentMode === 'UPI' ? 'CASH' : 'UPI';
+    setIsSplitMode(true);
+    setSplitParts([
+      { mode: paymentMode, amount: '', reference: paymentRef || '' },
+      { mode: secondMode, amount: '', reference: '' },
+    ]);
+  };
+
+  const handleDisableSplitMode = (fallbackPart = null) => {
+    if (fallbackPart) {
+      setPaymentMode(fallbackPart.mode || 'CASH');
+      setPaymentRef(fallbackPart.reference || '');
+    }
+    setIsSplitMode(false);
+    setSplitParts([]);
+  };
+
+  const handleAddSplitLine = () => {
+    const usedModes = new Set(splitParts.map((p) => p.mode));
+    const nextOption =
+      PAYMENT_MODE_OPTIONS.find((opt) => !usedModes.has(opt.value)) || PAYMENT_MODE_OPTIONS[0];
+    setSplitParts([...splitParts, { mode: nextOption.value, amount: '', reference: '' }]);
+  };
+
+  const handleRemoveSplitLine = (index) => {
+    const next = splitParts.filter((_, i) => i !== index);
+    if (next.length <= 1) {
+      handleDisableSplitMode(next[0] || null);
+      return;
+    }
+    setSplitParts(next);
+  };
+
+  const handleSplitLineChange = (index, field, value) => {
+    setSplitParts((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, [field]: value } : item))
+    );
+  };
 
   const stepsMeta = [
     { num: 1, title: 'Student', subtitle: 'Select student' },
@@ -1942,50 +2047,215 @@ export default function NewAdmissionPage() {
                 Payment Collection Method <span className="text-rose-600">*</span>
               </label>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {[
-                  { value: 'CASH', label: 'Cash', icon: DollarSign },
-                  { value: 'UPI', label: 'UPI / QR', icon: CreditCard },
-                  { value: 'BANK_TRANSFER', label: 'Bank Transfer', icon: ShieldCheck },
-                  { value: 'CARD', label: 'Card', icon: CreditCard },
-                  { value: 'OTHER', label: 'Other', icon: Tag },
-                ].map((mode) => {
-                  const isSelected = paymentMode === mode.value;
-                  const Icon = mode.icon;
-                  return (
-                    <button
-                      key={mode.value}
-                      type="button"
-                      onClick={() => setPaymentMode(mode.value)}
-                      className={`p-2.5 rounded-lg border text-xs font-bold transition flex flex-col items-center justify-center gap-1 min-h-[50px] ${
-                        isSelected
-                          ? 'bg-odoo-600 text-white border-odoo-700 shadow-xs'
-                          : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100 hover:border-slate-400'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4" />
-                      <span>{mode.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {!isSplitMode ? (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {[
+                      { value: 'CASH', label: 'Cash', icon: DollarSign },
+                      { value: 'UPI', label: 'UPI / QR', icon: CreditCard },
+                      { value: 'BANK_TRANSFER', label: 'Bank Transfer', icon: ShieldCheck },
+                      { value: 'CARD', label: 'Card', icon: CreditCard },
+                      { value: 'OTHER', label: 'Other', icon: Tag },
+                    ].map((mode) => {
+                      const isSelected = paymentMode === mode.value;
+                      const Icon = mode.icon;
+                      return (
+                        <button
+                          key={mode.value}
+                          type="button"
+                          onClick={() => setPaymentMode(mode.value)}
+                          className={`p-2.5 rounded-lg border text-xs font-bold transition flex flex-col items-center justify-center gap-1 min-h-[50px] ${
+                            isSelected
+                              ? 'bg-odoo-600 text-white border-odoo-700 shadow-xs'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100 hover:border-slate-400'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                          <span>{mode.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-              {paymentMode !== 'CASH' ? (
-                <div className="pt-1">
-                  <Input
-                    label="Transaction Reference / UTR Number"
-                    value={paymentRef}
-                    onChange={(e) => setPaymentRef(e.target.value)}
-                    placeholder="e.g. UTR / UPI Ref / Cheque No"
-                  />
-                </div>
+                  {paymentMode !== 'CASH' ? (
+                    <div className="pt-1">
+                      <Input
+                        label="Transaction Reference / UTR Number"
+                        value={paymentRef}
+                        onChange={(e) => setPaymentRef(e.target.value)}
+                        placeholder="e.g. UTR / UPI Ref / Cheque No"
+                      />
+                    </div>
+                  ) : (
+                    <div className="pt-1">
+                      <Input
+                        label="Payment Notes"
+                        value={paymentNotes}
+                        onChange={(e) => setPaymentNotes(e.target.value)}
+                        placeholder="e.g. Cash collected by cashier at front desk"
+                      />
+                    </div>
+                  )}
+
+                  {collectingPaymentNow && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleEnableSplitMode}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-bold text-odoo-700 hover:text-odoo-900 bg-purple-50 hover:bg-purple-100 border border-odoo-200 px-2.5 py-1 rounded transition cursor-pointer"
+                      >
+                        <Split className="w-3.5 h-3.5" />
+                        <span>Split across multiple modes (e.g. UPI + Cash)</span>
+                      </button>
+                    </div>
+                  )}
+                </>
               ) : (
-                <div className="pt-1">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <span className="text-xs font-bold text-black flex items-center gap-1.5">
+                      <Split className="w-4 h-4 text-odoo-700" />
+                      Split Payment Breakdown
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAddSplitLine}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded transition cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Line</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDisableSplitMode(splitParts[0] || null)}
+                        className="text-[11px] font-semibold text-slate-600 hover:text-black underline cursor-pointer"
+                      >
+                        Single Mode
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {splitParts.map((pt, idx) => (
+                      <div
+                        key={idx}
+                        className="bg-white border border-slate-200 rounded-md p-2 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+                      >
+                        <div className="sm:col-span-4">
+                          <Select
+                            label={`Mode #${idx + 1}`}
+                            value={pt.mode}
+                            onChange={(e) => handleSplitLineChange(idx, 'mode', e.target.value)}
+                            options={PAYMENT_MODE_OPTIONS}
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <Input
+                            label="Amount (₹)"
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            value={pt.amount}
+                            onChange={(e) => handleSplitLineChange(idx, 'amount', e.target.value)}
+                            placeholder="0.00"
+                            required
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <Input
+                            label={pt.mode === 'CASH' ? 'Notes (Opt.)' : 'Ref (Opt.)'}
+                            value={pt.reference}
+                            onChange={(e) => handleSplitLineChange(idx, 'reference', e.target.value)}
+                            placeholder={pt.mode === 'CASH' ? 'Cash note' : 'UTR / Ref'}
+                          />
+                        </div>
+                        <div className="sm:col-span-1 flex items-center justify-end gap-1 pb-0.5">
+                          {splitRemainingDiff > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const curVal = Math.round((parseFloat(pt.amount) || 0) * 100) / 100;
+                                const nextVal = Math.round((curVal + splitRemainingDiff) * 100) / 100;
+                                handleSplitLineChange(idx, 'amount', nextVal.toFixed(2));
+                              }}
+                              title={`Fill remaining ₹${splitRemainingDiff.toFixed(2)}`}
+                              className="text-[10px] font-mono font-bold text-odoo-700 hover:text-odoo-900 bg-purple-50 border border-odoo-200 px-1.5 py-1 rounded sm:hidden"
+                            >
+                              +₹{splitRemainingDiff.toFixed(0)}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSplitLine(idx)}
+                            title="Remove payment line"
+                            className="p-1.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded border border-transparent hover:border-rose-200 transition cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Running total & remaining difference indicator */}
+                  <div
+                    className={`rounded-md p-2.5 border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                      isSplitReadyToSubmit
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                        : 'bg-amber-50 border-amber-300 text-amber-950'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span>
+                        Parts Total:{' '}
+                        <strong className="font-mono">₹{splitPartsSum.toFixed(2)}</strong>
+                      </span>
+                      <span className="text-slate-400">|</span>
+                      <span>
+                        Required:{' '}
+                        <strong className="font-mono">₹{targetPayAmount.toFixed(2)}</strong>
+                      </span>
+                    </div>
+                    <div className="font-mono font-bold flex items-center gap-1">
+                      {!collectingPaymentNow ? (
+                        <>
+                          <AlertCircle className="w-3.5 h-3.5 text-slate-600" />
+                          <span className="text-slate-700">No amount collected now</span>
+                        </>
+                      ) : Math.abs(splitRemainingDiff) < 0.005 && areSplitPartsValid ? (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                          <span className="text-emerald-800">Matched Exactly</span>
+                        </>
+                      ) : splitRemainingDiff > 0 ? (
+                        <>
+                          <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
+                          <span className="text-amber-900">
+                            Remaining: ₹{splitRemainingDiff.toFixed(2)}
+                          </span>
+                        </>
+                      ) : splitRemainingDiff < 0 ? (
+                        <>
+                          <AlertCircle className="w-3.5 h-3.5 text-rose-700" />
+                          <span className="text-rose-800">
+                            Excess: ₹{Math.abs(splitRemainingDiff).toFixed(2)}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
+                          <span className="text-amber-900">Enter valid amounts &gt; 0</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
                   <Input
-                    label="Payment Notes"
+                    label="Payment Notes (Optional)"
                     value={paymentNotes}
                     onChange={(e) => setPaymentNotes(e.target.value)}
-                    placeholder="e.g. Cash collected by cashier at front desk"
+                    placeholder="e.g. Part UPI and part cash at reception"
                   />
                 </div>
               )}
@@ -2174,7 +2444,9 @@ export default function NewAdmissionPage() {
                 <div className="flex justify-between text-[11px] text-slate-700 font-medium pt-1 border-t border-emerald-200">
                   <span>Settlement Mode:</span>
                   <span className="font-bold">
-                    {paymentMode} {balanceDueAmount > 0 ? `(Partial Payment • ₹${balanceDueAmount.toFixed(2)} Due)` : '(Paid in Full)'}
+                    {effectiveSplitMode
+                      ? (areSplitPartsValid ? formatPaymentModeSummary({ payment_mode: 'SPLIT', parts: splitParts }) : 'SPLIT')
+                      : paymentMode} {balanceDueAmount > 0 ? `(Partial Payment • ₹${balanceDueAmount.toFixed(2)} Due)` : '(Paid in Full)'}
                   </span>
                 </div>
               </div>
@@ -2250,9 +2522,10 @@ export default function NewAdmissionPage() {
                 variant="primary"
                 size="md"
                 loading={submitting}
+                disabled={submitting || !isSplitReadyToSubmit}
                 icon={CheckCircle2}
                 onClick={handleFinalExecutePurchase}
-                className="min-h-[44px] px-4 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 border-emerald-700 text-white"
+                className="min-h-[44px] px-4 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 border-emerald-700 text-white disabled:bg-emerald-300 disabled:border-emerald-300"
               >
                 Confirm & Issue Slip
               </Button>
