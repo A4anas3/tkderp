@@ -21,7 +21,6 @@ import { useAuth } from '../../context/AuthContext';
 import QuickPaymentModal from '../../components/modals/QuickPaymentModal';
 import PaymentReceiptModal from '../../components/receipts/PaymentReceiptModal';
 import EditPaymentModal from '../../components/modals/EditPaymentModal';
-import IssueRefundModal from '../../components/modals/IssueRefundModal';
 import RefundReceiptModal from '../../components/receipts/RefundReceiptModal';
 import PaymentDetailModal from '../../components/modals/PaymentDetailModal';
 import { formatPaymentModeSummary, isSplitPayment } from '../../utils/paymentModeUtils';
@@ -55,10 +54,7 @@ export default function PaymentsPage() {
   const [editingPayment, setEditingPayment] = useState(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
-  // Issue Refund Modal
-  const [refundingAdmission, setRefundingAdmission] = useState(null);
-  const [refundingPayment, setRefundingPayment] = useState(null);
-  const [isRefundModalOpen, setIsRefundModalOpen] = useState(false);
+  // Refund Voucher Modal
   const [refundReceiptToShow, setRefundReceiptToShow] = useState(null);
 
   const loadPayments = useCallback(async () => {
@@ -115,19 +111,6 @@ export default function PaymentsPage() {
   const handleOpenEditPayment = (p) => {
     setEditingPayment(p);
     setIsEditModalOpen(true);
-  };
-
-  const handleOpenRefund = (p) => {
-    setRefundingAdmission({
-      id: p.admission_id,
-      admission_number: p.admission_number,
-      student_name_snapshot: p.student_name,
-      amount_paid: p.amount,
-      balance_due: 0,
-      total_payable: p.amount,
-    });
-    setRefundingPayment(p);
-    setIsRefundModalOpen(true);
   };
 
   const handleViewRefundVoucher = async (r) => {
@@ -233,24 +216,14 @@ export default function PaymentsPage() {
           </Button>
 
           {isAdmin && (
-            <>
-              <Button
-                size="xs"
-                variant="amber"
-                icon={Edit2}
-                onClick={() => handleOpenEditPayment(p)}
-              >
-                Edit
-              </Button>
-
-              <Button
-                size="xs"
-                variant="orange"
-                onClick={() => handleOpenRefund(p)}
-              >
-                Refund
-              </Button>
-            </>
+            <Button
+              size="xs"
+              variant="amber"
+              icon={Edit2}
+              onClick={() => handleOpenEditPayment(p)}
+            >
+              Edit
+            </Button>
           )}
         </div>
       ),
@@ -459,26 +432,6 @@ export default function PaymentsPage() {
         }}
       />
 
-      {/* Issue Refund Modal */}
-      <IssueRefundModal
-        isOpen={isRefundModalOpen}
-        onClose={() => {
-          setIsRefundModalOpen(false);
-          setRefundingAdmission(null);
-          setRefundingPayment(null);
-        }}
-        admission={refundingAdmission}
-        payment={refundingPayment}
-        onSuccess={(receipt) => {
-          setRefundReceiptToShow(receipt);
-          if (activeTab === 'refunds') {
-            loadRefunds();
-          } else {
-            loadPayments();
-          }
-        }}
-      />
-
       {/* Printable Refund Voucher Modal */}
       <RefundReceiptModal
         isOpen={!!refundReceiptToShow}
@@ -493,7 +446,6 @@ export default function PaymentsPage() {
         payment={detailPayment}
         isAdmin={isAdmin}
         onPrintReceipt={(p) => handleViewReceipt(p)}
-        onIssueRefund={(p) => handleOpenRefund(p)}
         onEditPayment={(p) => handleOpenEditPayment(p)}
       />
     </div>
