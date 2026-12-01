@@ -554,16 +554,18 @@ export default function EnquiryDetailPage() {
               {enquiry.student_name}
             </h2>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 mt-0.5">
-              <span className="font-mono font-semibold">📞 {enquiry.mobile}</span>
+              {!isTeacher && (
+                <span className="font-mono font-semibold">📞 {enquiry.mobile}</span>
+              )}
               {enquiry.father_name && (
                 <>
-                  <span>•</span>
+                  {!isTeacher && <span>•</span>}
                   <span>Father: {enquiry.father_name}</span>
                 </>
               )}
               {enquiry.school_college && (
                 <>
-                  <span>•</span>
+                  {(!isTeacher || enquiry.father_name) && <span>•</span>}
                   <span>School: {enquiry.school_college}</span>
                 </>
               )}

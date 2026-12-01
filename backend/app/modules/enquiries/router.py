@@ -520,6 +520,7 @@ async def list_individual_demo_items(
     Returns individual demo ticket records (passes) with database-level search,
     status filtering, teacher filtering, subject filtering, and month-wise date filtering.
     """
+    teacher_mode = is_teacher_user(current_user)
     cache_key = make_cache_key(
         "demos", "list", user_scope(current_user),
         page=page, page_size=page_size, search=search, status_filter=status_filter,
@@ -544,13 +545,15 @@ async def list_individual_demo_items(
     # Search filter
     if search and search.strip():
         pat = f"%{search.strip()}%"
-        filter_clause = or_(
+        search_clauses = [
             EnquiryDemoItem.demo_reference_number.ilike(pat),
             Enquiry.student_name.ilike(pat),
-            Enquiry.mobile.ilike(pat),
             EnquiryDemoItem.teacher_name_snapshot.ilike(pat),
             EnquiryDemoItem.subject_name_snapshot.ilike(pat)
-        )
+        ]
+        if not teacher_mode:
+            search_clauses.append(Enquiry.mobile.ilike(pat))
+        filter_clause = or_(*search_clauses)
         query = query.where(filter_clause)
         count_query = count_query.where(filter_clause)
 
@@ -590,7 +593,7 @@ async def list_individual_demo_items(
         count_query = count_query.where(EnquiryDemoItem.subject_id == subject_id)
 
     # Teacher role: strictly restricted to his own currently active demos
-    if is_teacher_user(current_user):
+    if teacher_mode:
         teacher = await resolve_teacher_for_user(db, current_user)
         if not teacher:
             resp = PageResponse.create(items=[], total=0, params=PaginationParams(page=page, page_size=page_size))
@@ -660,7 +663,7 @@ async def list_individual_demo_items(
             enquiry_code=enq.enquiry_code,
             demo_reference_number=ditm.demo_reference_number,
             student_name=enq.student_name,
-            mobile=enq.mobile,
+            mobile=None if teacher_mode else enq.mobile,
             father_name=enq.father_name,
             school_college=enq.school_college,
             subject_id=ditm.subject_id,
@@ -1490,6 +1493,7 @@ async def _resolve_single_enquiry_response(
     formatted_demo_items: list,
     today: date,
     include_billing_info: bool = True,
+    include_mobile: bool = True,
 ) -> EnquiryResponse:
     matched_student = None
     if enquiry.converted_student_id:
@@ -1522,7 +1526,7 @@ async def _resolve_single_enquiry_response(
         id=enquiry.id,
         enquiry_code=enquiry.enquiry_code,
         student_name=enquiry.student_name,
-        mobile=enquiry.mobile,
+        mobile=enquiry.mobile if include_mobile else None,
         father_name=enquiry.father_name,
         school_college=enquiry.school_college,
         purpose=enquiry.purpose,
@@ -1600,9 +1604,11 @@ async def get_enquiry(
         paged_demo_items = formatted_demo_items
         d_cur_page = 1
 
+    teacher_mode = is_teacher_user(current_user)
     resp = await _resolve_single_enquiry_response(
         db, enquiry, paged_demo_items, today,
-        include_billing_info=not is_teacher_user(current_user),
+        include_billing_info=not teacher_mode,
+        include_mobile=not teacher_mode,
     )
     resp.demo_items_total = demo_total
     resp.demo_items_total_pages = d_total_pages

@@ -338,13 +338,15 @@ export default function DemosPage() {
                         <span className="font-bold text-slate-900 block group-hover:text-odoo-700 transition-colors">
                           {d.student_name}
                         </span>
-                        {d.mobile ? (
-                          <span className="font-mono text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                            <Phone className="w-3 h-3 text-slate-400" />
-                            {d.mobile}
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">—</span>
+                        {!isTeacher && (
+                          d.mobile ? (
+                            <span className="font-mono text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                              <Phone className="w-3 h-3 text-slate-400" />
+                              {d.mobile}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">—</span>
+                          )
                         )}
                       </td>
 
@@ -444,7 +446,7 @@ export default function DemosPage() {
                               setSlipModalItem({
                                 id: d.enquiry_id,
                                 student_name: d.student_name,
-                                mobile: d.mobile,
+                                mobile: isTeacher ? undefined : d.mobile,
                                 created_at: d.created_at,
                                 status: d.status,
                                 demo_reference_number: d.demo_reference_number,
@@ -527,12 +529,14 @@ export default function DemosPage() {
                   <span className="text-[11px] text-slate-500 block">Student Name</span>
                   <span className="font-bold text-slate-900">{detailItem.student_name}</span>
                 </div>
-                <div>
-                  <span className="text-[11px] text-slate-500 block">Contact Mobile</span>
-                  <span className="font-mono font-semibold text-slate-800">
-                    {detailItem.mobile || '—'}
-                  </span>
-                </div>
+                {!isTeacher && (
+                  <div>
+                    <span className="text-[11px] text-slate-500 block">Contact Mobile</span>
+                    <span className="font-mono font-semibold text-slate-800">
+                      {detailItem.mobile || '—'}
+                    </span>
+                  </div>
+                )}
                 {detailItem.father_name && (
                   <div>
                     <span className="text-[11px] text-slate-500 block">Father's Name</span>
@@ -621,7 +625,7 @@ export default function DemosPage() {
                   setSlipModalItem({
                     id: detailItem.enquiry_id,
                     student_name: detailItem.student_name,
-                    mobile: detailItem.mobile,
+                    mobile: isTeacher ? undefined : detailItem.mobile,
                     created_at: detailItem.created_at,
                     status: detailItem.status,
                     demo_reference_number: detailItem.demo_reference_number,

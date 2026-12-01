@@ -18,6 +18,7 @@ import Button from '../common/Button';
 import Badge from '../common/Badge';
 import InstituteLogo from '../common/InstituteLogo';
 import { useInstitute } from '../../context/InstituteContext';
+import { useAuth } from '../../context/AuthContext';
 import { formatIndianDate } from '../../utils/dateCycleUtils';
 
 export default function DemoPassModal({
@@ -27,6 +28,7 @@ export default function DemoPassModal({
   demoItem = null,
 }) {
   const { institute } = useInstitute();
+  const { isTeacher } = useAuth();
   const instituteName = institute?.institute_name || 'THAKURDWARA COACHING INSTITUTE';
   const printRef = useRef(null);
 
@@ -135,7 +137,7 @@ export default function DemoPassModal({
           </div>
 
           {/* Student Info Box */}
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className={`bg-slate-50 border border-slate-200 rounded-lg p-3 grid grid-cols-1 ${isTeacher ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3 text-xs`}>
             <div className="min-w-0">
               <span className="text-[10px] uppercase font-bold text-slate-500 block">
                 Candidate Name
@@ -148,15 +150,17 @@ export default function DemoPassModal({
               )}
             </div>
 
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-500 block">
-                Contact Mobile
-              </span>
-              <span className="font-mono font-bold text-black text-sm block">
-                {enquiry.mobile || '—'}
-              </span>
-              <span className="text-[10px] text-slate-500">Registered Lead</span>
-            </div>
+            {!isTeacher && (
+              <div>
+                <span className="text-[10px] uppercase font-bold text-slate-500 block">
+                  Contact Mobile
+                </span>
+                <span className="font-mono font-bold text-black text-sm block">
+                  {enquiry.mobile || '—'}
+                </span>
+                <span className="text-[10px] text-slate-500">Registered Lead</span>
+              </div>
+            )}
 
             <div>
               <span className="text-[10px] uppercase font-bold text-slate-500 block">
