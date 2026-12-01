@@ -9,6 +9,7 @@ import uuid
 import os
 import json
 import calendar
+import logging
 
 from app.core.cache import (
     TTL_MEDIUM,
@@ -57,6 +58,7 @@ from app.common.pagination import PageResponse
 from app.common.validators import normalize_mobile, validate_mobile_10_digits
 
 router = APIRouter(prefix="/api/teachers", tags=["Teachers"])
+logger = logging.getLogger("app.teachers")
 
 @router.get("", response_model=PageResponse[TeacherResponse])
 async def list_teachers(
@@ -392,9 +394,32 @@ async def create_teacher(
     db.add(new_teacher)
     await db.commit()
     await db.refresh(new_teacher)
+    resp = TeacherResponse.model_validate(new_teacher)
+    try:
+        db.add(
+            AuditLog(
+                user_id=admin.id,
+                action="TEACHER_CREATED",
+                entity_type="TEACHER",
+                entity_id=new_teacher.id,
+                details=json.dumps({
+                    "teacher_code": new_teacher.teacher_code,
+                    "name": new_teacher.name,
+                    "mobile": new_teacher.mobile,
+                    "email": new_teacher.email,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for TEACHER_CREATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after TEACHER_CREATED audit failure")
     await invalidate_teacher_cache()
     await invalidate_user_cache()
-    return TeacherResponse.model_validate(new_teacher)
+    return resp
 
 async def _sync_linked_teacher_user_status(
     db: AsyncSession,

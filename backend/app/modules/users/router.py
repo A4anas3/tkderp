@@ -4,6 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy import select, func, or_, desc
 from typing import List, Optional
 import json
+import logging
 import re
 import uuid
 
@@ -36,6 +37,7 @@ from app.common.pagination import PageResponse
 from app.common.validators import normalize_mobile
 
 router = APIRouter(prefix="/api/users", tags=["Users & Staff Management"])
+logger = logging.getLogger("app.users")
 
 ROLE_PREFIX_MAP = {
     "TEACHER": "TCH",
@@ -228,8 +230,32 @@ async def create_user(
 
     await db.commit()
     await db.refresh(new_user)
+    resp = UserResponse.model_validate(new_user)
+    try:
+        db.add(
+            AuditLog(
+                user_id=admin.id,
+                action="USER_CREATED",
+                entity_type="USER",
+                entity_id=new_user.id,
+                details=json.dumps({
+                    "employee_id": new_user.employee_id,
+                    "full_name": new_user.full_name,
+                    "email": new_user.email,
+                    "phone": new_user.phone,
+                    "role": new_user.role,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for USER_CREATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after USER_CREATED audit failure")
     await invalidate_user_cache()
-    return UserResponse.model_validate(new_user)
+    return resp
 
 @router.get("/linked-teacher/{employee_id}", response_model=LinkedTeacherLookupResponse)
 async def get_linked_teacher_by_employee_id(

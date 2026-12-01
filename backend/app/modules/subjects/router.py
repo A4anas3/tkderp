@@ -1,6 +1,8 @@
 import uuid
 import random
 import re
+import json
+import logging
 from typing import Optional, Any, Dict
 from decimal import Decimal
 from datetime import date, timedelta
@@ -11,7 +13,7 @@ from sqlalchemy import select, func, or_, and_, desc, case
 from app.core.cache import TTL_LONG, TTL_MEDIUM, cache_get, cache_set, invalidate_subject_cache, make_cache_key, user_scope
 from app.database.session import get_db
 from app.core.dependencies import require_staff, require_admin
-from app.database.models import Subject, User, Teacher, Batch
+from app.database.models import Subject, User, Teacher, Batch, AuditLog
 from app.modules.admissions.models import Admission, AdmissionItem
 from app.modules.students.models import Student
 from app.common.active_student import today_kolkata, active_student_subject_filter
@@ -27,6 +29,7 @@ from app.modules.subjects.schemas import SubjectCreate, SubjectUpdate, SubjectRe
 from app.common.pagination import PaginationParams, PageResponse
 
 router = APIRouter(prefix="/api/subjects", tags=["Subjects"])
+logger = logging.getLogger("app.subjects")
 
 @router.get("", response_model=PageResponse[SubjectResponse])
 async def list_subjects(
@@ -183,8 +186,31 @@ async def create_subject(
     db.add(subject)
     await db.commit()
     await db.refresh(subject)
+    resp = SubjectResponse.model_validate(subject)
+    try:
+        db.add(
+            AuditLog(
+                user_id=current_user.id,
+                action="SUBJECT_CREATED",
+                entity_type="SUBJECT",
+                entity_id=subject.id,
+                details=json.dumps({
+                    "subject_code": subject.subject_code,
+                    "name": subject.name,
+                    "teacher_id": str(subject.teacher_id) if subject.teacher_id else None,
+                    "teacher_name_snapshot": subject.teacher_name_snapshot,
+                }),
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception("Failed to write audit log for SUBJECT_CREATED")
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback session after SUBJECT_CREATED audit failure")
     await invalidate_subject_cache()
-    return subject
+    return resp
 
 @router.get("/{subject_id}/roster")
 async def get_subject_roster(
