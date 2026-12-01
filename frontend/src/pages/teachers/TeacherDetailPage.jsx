@@ -994,6 +994,22 @@ export default function TeacherDetailPage() {
         <button
           type="button"
           onClick={() => {
+            setActiveTab('CHRONOLOGY');
+            setHistoryPage(1);
+          }}
+          className={`flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+            activeTab === 'CHRONOLOGY'
+              ? 'bg-odoo-700 text-white shadow-2xs'
+              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <History className="w-4 h-4" />
+          <span>Chronological Order ({historyMetrics.total_events})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
             setActiveTab('BREAKUP');
             setBreakupSubjPage(1);
             setBreakupStuPage(1);
@@ -1058,8 +1074,6 @@ export default function TeacherDetailPage() {
       {/* TAB 1: SUBJECT HISTORY & LIFECYCLE EVENTS (Part b) */}
       {/* ========================================================================= */}
       {activeTab === 'HISTORY' && (
-        <div className="space-y-5">
-          {/* Assigned Course Enrollments Roster */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-2xs space-y-4 p-4 sm:p-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
@@ -1294,8 +1308,12 @@ export default function TeacherDetailPage() {
               itemLabel="enrollments"
             />
           </div>
+      )}
 
-          {/* Chronological History Ledger */}
+      {/* ========================================================================= */}
+      {/* TAB 1B: CHRONOLOGICAL LIFECYCLE HISTORY */}
+      {/* ========================================================================= */}
+      {activeTab === 'CHRONOLOGY' && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-2xs space-y-4 p-4 sm:p-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
@@ -1556,7 +1574,6 @@ export default function TeacherDetailPage() {
               itemLabel="events"
             />
           </div>
-        </div>
       )}
 
       {/* ========================================================================= */}
