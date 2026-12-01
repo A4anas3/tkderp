@@ -40,7 +40,7 @@ import {
 import { useToast } from '../../context/ToastContext';
 import QuickStudentModal from '../../components/modals/QuickStudentModal';
 import AdmissionReceiptModal from '../../components/receipts/AdmissionReceiptModal';
-import { computeRollingCycle, formatValidityDuration, computeDaysRemaining, computeDaysRemainingForPeriods, formatIndianDate } from '../../utils/dateCycleUtils';
+import { computeRollingCycle, formatValidityDuration, computeDaysRemaining, computeDaysRemainingForPeriods, formatIndianDate, parseLocalDate } from '../../utils/dateCycleUtils';
 import { cleanMobileInput } from '../../utils/phoneUtils';
 
 export default function NewAdmissionPage() {
@@ -177,23 +177,51 @@ export default function NewAdmissionPage() {
     return rolling ? rolling.endDate : '';
   };
 
+  const deriveMonthsFromDateRange = (startDateStr, endDateStr) => {
+    const startDt = parseLocalDate(startDateStr);
+    const endDt = parseLocalDate(endDateStr);
+    if (!startDt || !endDt) return null;
+
+    let bestMonths = 1;
+    let bestDiff = Infinity;
+    for (let m = 1; m <= 12; m += 1) {
+      const rolling = computeRollingCycle(startDateStr, m);
+      const cycleEndDt = parseLocalDate(rolling?.endDate);
+      if (!cycleEndDt) continue;
+      if (rolling.endDate === endDateStr) {
+        return m;
+      }
+      const diff = Math.abs(endDt.getTime() - cycleEndDt.getTime());
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestMonths = m;
+      }
+    }
+    return Math.min(12, Math.max(1, bestMonths));
+  };
+
+  const applySubjectMonths = (itm, m, validToOverride = null) => {
+    const baseFee = itm.base_monthly_fee !== undefined
+      ? itm.base_monthly_fee
+      : (Number(itm.original_price) / (itm.months || 1));
+    const itmFrom = itm.valid_from || validFrom;
+    return {
+      ...itm,
+      base_monthly_fee: baseFee,
+      months: m,
+      original_price: baseFee * m,
+      valid_to: validToOverride !== null ? validToOverride : calculateEndDateFromMonths(itmFrom, m),
+    };
+  };
+
   const handleItemMonthsChange = (tempId, newMonths) => {
-    const m = Math.min(3, Math.max(1, parseInt(newMonths, 10) || 1));
+    const m = Math.min(12, Math.max(1, parseInt(newMonths, 10) || 1));
     setItems((prev) =>
-      prev.map((itm) => {
-        if (itm.tempId === tempId && itm.item_type === 'SUBJECT') {
-          const baseFee = itm.base_monthly_fee !== undefined ? itm.base_monthly_fee : (Number(itm.original_price) / (itm.months || 1));
-          const itmFrom = itm.valid_from || validFrom;
-          return {
-            ...itm,
-            base_monthly_fee: baseFee,
-            months: m,
-            original_price: baseFee * m,
-            valid_to: calculateEndDateFromMonths(itmFrom, m),
-          };
-        }
-        return itm;
-      })
+      prev.map((itm) =>
+        itm.tempId === tempId && itm.item_type === 'SUBJECT'
+          ? applySubjectMonths(itm, m)
+          : itm
+      )
     );
   };
 
@@ -672,13 +700,18 @@ export default function NewAdmissionPage() {
   const handleItemValidToChange = (tempId, newTo) => {
     setItems((prev) =>
       prev.map((itm) => {
-        if (itm.tempId === tempId) {
-          return {
-            ...itm,
-            valid_to: newTo,
-          };
+        if (itm.tempId !== tempId) return itm;
+        if (itm.item_type === 'SUBJECT') {
+          const itmFrom = itm.valid_from || validFrom;
+          const derivedMonths = deriveMonthsFromDateRange(itmFrom, newTo);
+          if (derivedMonths !== null) {
+            return applySubjectMonths(itm, derivedMonths, newTo);
+          }
         }
-        return itm;
+        return {
+          ...itm,
+          valid_to: newTo,
+        };
       })
     );
   };
@@ -1461,7 +1494,7 @@ export default function NewAdmissionPage() {
                               <input
                                 type="number"
                                 min="1"
-                                max="3"
+                                max="12"
                                 step="1"
                                 value={itm.months || 1}
                                 onChange={(e) => handleItemMonthsChange(itm.tempId, e.target.value)}
@@ -1547,11 +1580,13 @@ export default function NewAdmissionPage() {
                               <CalendarDays className="w-3.5 h-3.5 text-odoo-600" />
                               Course Validity Period:
                             </span>
-                            <div className="flex items-center gap-1">
+                            <div className="flex flex-wrap items-center gap-1">
                               {[
                                 { m: 1, label: '1m (30d)' },
                                 { m: 2, label: '2m (60d)' },
                                 { m: 3, label: '3m (90d)' },
+                                { m: 6, label: '6m (180d)' },
+                                { m: 12, label: '12m (365d)' },
                               ].map((pr) => (
                                 <button
                                   key={pr.m}
