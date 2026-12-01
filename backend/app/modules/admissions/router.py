@@ -622,7 +622,7 @@ async def create_admission(
         admission_id=admission.id,
     )
 
-    full_adm = await get_admission(admission.id, db, current_user)
+    full_adm = await get_admission(admission.id, db=db, current_user=current_user)
 
     if idempotency_key:
         resp_data = AdmissionResponse.model_validate(full_adm).model_dump(mode="json")
