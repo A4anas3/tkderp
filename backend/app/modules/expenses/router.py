@@ -71,7 +71,7 @@ async def list_expense_categories(
 async def create_expense_category(
     payload: ExpenseCategoryCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin)
+    current_user: User = Depends(require_cashier_or_admin)
 ):
     existing = await db.execute(select(ExpenseCategory).where(ExpenseCategory.name.ilike(payload.name.strip())))
     if existing.scalar_one_or_none():
