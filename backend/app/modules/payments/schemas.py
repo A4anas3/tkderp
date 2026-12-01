@@ -34,6 +34,29 @@ def _round2(val: Decimal) -> Decimal:
     return Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def validate_payment_parts_for_create(
+    amount: Decimal,
+    payment_mode: str,
+    parts: Optional[List["PaymentPartInput"]],
+) -> None:
+    if parts is not None and len(parts) > 0:
+        total_amt = _round2(amount)
+        parts_sum = Decimal("0.00")
+        for pt in parts:
+            if pt.mode not in VALID_MODES_SET:
+                raise ValueError(f"Invalid payment mode: {pt.mode}")
+            pt_amt = _round2(pt.amount)
+            if pt_amt <= Decimal("0.00"):
+                raise ValueError("Each payment part amount must be greater than zero")
+            parts_sum += pt_amt
+        if parts_sum != total_amt:
+            raise ValueError(
+                f"Sum of payment parts (₹{parts_sum}) must equal payment total (₹{total_amt})"
+            )
+    elif payment_mode == "SPLIT":
+        raise ValueError("Split payment requires at least 2 payment parts")
+
+
 class ManualAllocationItem(BaseModel):
     admission_item_id: uuid.UUID
     allocated_amount: Decimal = Field(..., ge=0)
@@ -69,22 +92,7 @@ class PaymentCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_parts(self):
-        if self.parts is not None and len(self.parts) > 0:
-            total_amt = _round2(self.amount)
-            parts_sum = Decimal("0.00")
-            for pt in self.parts:
-                if pt.mode not in VALID_MODES_SET:
-                    raise ValueError(f"Invalid payment mode: {pt.mode}")
-                pt_amt = _round2(pt.amount)
-                if pt_amt <= Decimal("0.00"):
-                    raise ValueError("Each payment part amount must be greater than zero")
-                parts_sum += pt_amt
-            if parts_sum != total_amt:
-                raise ValueError(
-                    f"Sum of payment parts (₹{parts_sum}) must equal payment total (₹{total_amt})"
-                )
-        elif self.payment_mode == "SPLIT":
-            raise ValueError("Split payment requires at least 2 payment parts")
+        validate_payment_parts_for_create(self.amount, self.payment_mode, self.parts)
         return self
 
 

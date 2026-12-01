@@ -587,7 +587,8 @@ async def create_admission(
             valid_to=adm_valid_to,
             fee_period=f"{adm_valid_from} to {adm_valid_to}",
             allocation_mode=payload.initial_payment.allocation_mode,
-            manual_allocations=payload.initial_payment.manual_allocations
+            manual_allocations=payload.initial_payment.manual_allocations,
+            parts=payload.initial_payment.parts,
         )
 
     # Audit log for admission creation / course purchase

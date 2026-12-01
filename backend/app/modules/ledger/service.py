@@ -1878,6 +1878,9 @@ async def renew_admission_items_service(
             p_notes = getattr(initial_payment, "notes", None) or (initial_payment.get("notes") if isinstance(initial_payment, dict) else None) or f"Renewal payment for {sub_names}"
             alloc_mode = getattr(initial_payment, "allocation_mode", None) or (initial_payment.get("allocation_mode") if isinstance(initial_payment, dict) else "PROPORTIONAL")
             man_alloc = getattr(initial_payment, "manual_allocations", None) or (initial_payment.get("manual_allocations") if isinstance(initial_payment, dict) else None)
+            p_parts = getattr(initial_payment, "parts", None)
+            if p_parts is None and isinstance(initial_payment, dict):
+                p_parts = initial_payment.get("parts")
 
             await record_payment_service(
                 db=db,
@@ -1891,7 +1894,8 @@ async def renew_admission_items_service(
                 valid_to=max_to,
                 fee_period=f"{min_from} to {max_to}",
                 allocation_mode=alloc_mode,
-                manual_allocations=man_alloc
+                manual_allocations=man_alloc,
+                parts=p_parts,
             )
 
     # Audit log

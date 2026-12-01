@@ -3,6 +3,7 @@ from typing import Optional, List
 from datetime import date, datetime
 from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 import uuid
+from app.modules.payments.schemas import PaymentPartInput, validate_payment_parts_for_create
 
 class AdmissionItemCreate(BaseModel):
     item_type: str = Field(default="SUBJECT", pattern="^(SUBJECT|BATCH_SUBJECT|GREEN_CARD)$")
@@ -103,11 +104,17 @@ class ManualAllocationItem(BaseModel):
 
 class InitialPaymentData(BaseModel):
     amount: Decimal = Field(..., gt=0)
-    payment_mode: str = Field(default="CASH", pattern="^(CASH|UPI|BANK_TRANSFER|CARD|OTHER)$")
+    payment_mode: str = Field(default="CASH", pattern="^(CASH|UPI|BANK_TRANSFER|CARD|OTHER|SPLIT)$")
     transaction_reference: Optional[str] = None
     notes: Optional[str] = None
     allocation_mode: str = Field(default="PROPORTIONAL", pattern="^(PROPORTIONAL|SEQUENTIAL|MANUAL)$")
     manual_allocations: Optional[List[ManualAllocationItem]] = None
+    parts: Optional[List[PaymentPartInput]] = None
+
+    @model_validator(mode="after")
+    def validate_parts(self):
+        validate_payment_parts_for_create(self.amount, self.payment_mode, self.parts)
+        return self
 
 class AdmissionCreate(BaseModel):
     student_id: uuid.UUID
