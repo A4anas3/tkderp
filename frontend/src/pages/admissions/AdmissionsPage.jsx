@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CreditCard, Printer, Eye, Ban, ExternalLink, Search, RefreshCw, Loader2, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { CreditCard, Printer, Eye, ExternalLink, Search, RefreshCw, Loader2, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import DataTable from '../../components/common/DataTable';
 import Button from '../../components/common/Button';
 import Badge from '../../components/common/Badge';
@@ -16,7 +16,7 @@ import { formatCycleLabel, evaluateCycleStatus } from '../../utils/dateCycleUtil
 
 export default function AdmissionsPage() {
   const navigate = useNavigate();
-  const { success, error } = useToast();
+  const { error } = useToast();
   const { isAdmin } = useAuth();
   const [admissions, setAdmissions] = useState([]);
   const [total, setTotal] = useState(0);
@@ -55,19 +55,6 @@ export default function AdmissionsPage() {
   useEffect(() => {
     loadAdmissions();
   }, [loadAdmissions]);
-
-  const handleCancelAdmission = async (adm) => {
-    if (!window.confirm(`Are you sure you want to cancel admission ${adm.admission_number}?`)) {
-      return;
-    }
-    try {
-      await admissionApi.cancel(adm.id);
-      success(`Admission ${adm.admission_number} has been cancelled.`);
-      loadAdmissions();
-    } catch (err) {
-      error(err.message || 'Failed to cancel admission');
-    }
-  };
 
   const totalPages = Math.max(1, Math.ceil(total / 50));
 
@@ -241,18 +228,6 @@ export default function AdmissionsPage() {
               title="Admin only: Waive / forgive pending fee due"
             >
               Waive
-            </Button>
-          )}
-
-          {isAdmin && a.can_cancel && (
-            <Button
-              size="xs"
-              variant="danger-soft"
-              icon={Ban}
-              onClick={() => handleCancelAdmission(a)}
-              title="Cancel Purchase"
-            >
-              Cancel
             </Button>
           )}
         </div>
@@ -460,19 +435,6 @@ export default function AdmissionsPage() {
                     >
                       Detail
                     </Button>
-
-                    {isAdmin && a.can_cancel && (
-                      <Button
-                        size="xs"
-                        variant="danger-soft"
-                        icon={Ban}
-                        onClick={() => handleCancelAdmission(a)}
-                        title="Cancel Purchase"
-                        className="justify-center text-xs font-semibold"
-                      >
-                        Cancel
-                      </Button>
-                    )}
                   </div>
                 </div>
               );
