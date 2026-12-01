@@ -386,7 +386,12 @@ export default function AdmissionDetailPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {admission.items?.map((itm, idx) => (
+              {admission.items?.map((itm, idx) => {
+                const indivDiscount = Number(itm.discount_amount ?? 0);
+                const overallShare = Number(itm.overall_discount_share ?? 0);
+                const totalDiscount = indivDiscount + overallShare;
+                const hasBothDiscounts = indivDiscount > 0 && overallShare > 0;
+                return (
                 <tr key={idx} className="hover:bg-slate-50/60">
                   <td className="p-3">
                     <div className="font-bold text-black">{itm.item_name_snapshot || 'Course Enrollment'}</div>
@@ -415,7 +420,14 @@ export default function AdmissionDetailPage() {
                     ₹{Number(itm.original_price ?? itm.original_fee ?? 0).toFixed(2)}
                   </td>
                   <td className="p-3 text-right font-mono text-rose-600 font-medium">
-                    {Number(itm.discount_amount ?? 0) > 0 ? `-₹${Number(itm.discount_amount).toFixed(2)}` : '₹0.00'}
+                    <div>
+                      {totalDiscount > 0 ? `-₹${totalDiscount.toFixed(2)}` : '₹0.00'}
+                    </div>
+                    {hasBothDiscounts && (
+                      <span className="block text-[10px] text-slate-500 font-sans font-normal mt-0.5 whitespace-nowrap">
+                        individual ₹{indivDiscount.toFixed(2)} + overall ₹{overallShare.toFixed(2)}
+                      </span>
+                    )}
                   </td>
                   <td className="p-3 text-right font-mono font-bold text-black">
                     ₹{Number(itm.net_price ?? 0).toFixed(2)}
@@ -432,7 +444,8 @@ export default function AdmissionDetailPage() {
                     )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           <PaginationBar
