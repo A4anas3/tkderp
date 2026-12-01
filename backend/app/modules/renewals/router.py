@@ -263,7 +263,7 @@ async def get_renewals_summary(
             # Expiring in 1-5 days (including today)
             if days_diff < 0 or days_diff > window_days:
                 continue
-            category = "EXPIRING"
+            item_category = "EXPIRING"
             period_pairs = list(active_periods_map.get((stu.id, subj_key), []))
             if (item_valid_from, item_valid_to) not in period_pairs:
                 period_pairs.append((item_valid_from, item_valid_to))
@@ -284,7 +284,7 @@ async def get_renewals_summary(
             days_ago = (today - item_valid_to).days
             if days_ago < 1 or days_ago > window_days:
                 continue
-            category = "EXPIRED"
+            item_category = "EXPIRED"
             days_remaining = None
             item_periods = [
                 RenewalValidityPeriod(valid_from=item_valid_from, valid_to=item_valid_to)
@@ -298,7 +298,7 @@ async def get_renewals_summary(
             student_name=stu.name,
             subject_name=itm.item_name_snapshot,
             valid_to=item_valid_to,
-            category=category,
+            category=item_category,
             status_label=status_label,
             admission_number=adm.admission_number,
         )
@@ -327,7 +327,7 @@ async def get_renewals_summary(
             days_remaining=days_remaining,
             days_ago=days_ago,
             status_label=status_label,
-            category=category,
+            category=item_category,
             whatsapp_url=wa_url,
             whatsapp_message=wa_msg,
             balance_due=itm.balance_due or Decimal("0.00"),
@@ -337,7 +337,7 @@ async def get_renewals_summary(
             status=itm.status,
         )
 
-        if category == "EXPIRING":
+        if item_category == "EXPIRING":
             expiring_items.append(item_resp)
         else:
             recently_expired_items.append(item_resp)
