@@ -89,7 +89,8 @@ export function buildPaymentReceiptWhatsAppMessage(data, instituteName = 'THAKUR
 /**
  * Builds pre-filled WhatsApp admission / enrollment voucher message.
  */
-export function buildAdmissionReceiptWhatsAppMessage(data, instituteName = 'THAKURDWARA COACHING INSTITUTE') {
+export function buildAdmissionReceiptWhatsAppMessage(data, instituteName = '') {
+  const cleanInstituteName = typeof instituteName === 'string' ? instituteName.trim() : '';
   const studentName = data.student_name_snapshot || data.student?.name || data.student_name || 'Student';
   const voucherNo = data.purchase_transaction_id || data.admission_number || '—';
   const admissionDate = formatSlipDate(data.admission_date);
@@ -102,10 +103,12 @@ export function buildAdmissionReceiptWhatsAppMessage(data, instituteName = 'THAK
     courses = data.items.map((i) => i.item_name_snapshot).join(', ');
   }
 
-  let msg = `🎓 *${instituteName}*\n`;
+  let msg = cleanInstituteName ? `🎓 *${cleanInstituteName}*\n` : '';
   msg += `*Course Enrollment & Academic Invoice*\n\n`;
   msg += `Dear *${studentName}*,\n`;
-  msg += `Welcome to ${instituteName}! Your enrollment has been confirmed:\n\n`;
+  msg += cleanInstituteName
+    ? `Welcome to ${cleanInstituteName}! Your enrollment has been confirmed:\n\n`
+    : `Welcome! Your enrollment has been confirmed:\n\n`;
   msg += `📋 *Invoice Voucher:* ${voucherNo}\n`;
   msg += `📅 *Admission Date:* ${admissionDate}\n`;
   msg += `📚 *Enrolled Course(s):* ${courses}\n`;
@@ -118,8 +121,9 @@ export function buildAdmissionReceiptWhatsAppMessage(data, instituteName = 'THAK
     msg += `✅ *Payment Status:* Fully Paid\n\n`;
   }
 
-  msg += `_Thank you for choosing ${instituteName}._\n`;
-  msg += `_Keep this enrollment confirmation for campus access & attendance._`;
+  msg += cleanInstituteName
+    ? `_Thank you for choosing ${cleanInstituteName}._`
+    : `_Thank you for choosing us._`;
 
   return msg;
 }

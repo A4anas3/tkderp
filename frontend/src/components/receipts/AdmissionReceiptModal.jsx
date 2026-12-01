@@ -6,7 +6,6 @@ import Badge from '../common/Badge';
 import ReceiptHeader from './ReceiptHeader';
 import ReceiptFooter, { sanitizeCollectorName } from './ReceiptFooter';
 import { admissionApi, settingsApi } from '../../services/allApis';
-import { useInstitute } from '../../context/InstituteContext';
 import {
   WhatsAppIcon,
   buildWhatsAppLink,
@@ -57,7 +56,6 @@ const formatFeePeriod = (validFrom, validTo) => {
 };
 
 export default function AdmissionReceiptModal({ isOpen, onClose, admission, admissionData }) {
-  const { institute } = useInstitute();
   const [copyMode, setCopyMode] = useState('STUDENT'); // 'STUDENT' | 'OFFICE' | 'BOTH'
   const [gstRate, setGstRate] = useState(18.0);
   const [gstNumber, setGstNumber] = useState('09AAACT1234F1Z5');
@@ -165,12 +163,25 @@ export default function AdmissionReceiptModal({ isOpen, onClose, admission, admi
   const isRevoked = data.status === 'REVOKED' || data.status === 'CANCELLED';
 
   const studentMobile = data.student_mobile || data.student?.mobile || '';
-  const whatsAppUrl = buildWhatsAppLink(
-    studentMobile,
-    buildAdmissionReceiptWhatsAppMessage(data, institute?.institute_name)
-  );
 
-  const handleWhatsAppShare = () => {
+  const handleWhatsAppShare = async () => {
+    if (!studentMobile) return;
+    let currentInstituteName = '';
+    try {
+      const res = await settingsApi.getPublicInstitute();
+      currentInstituteName = res?.institute_name?.trim() || '';
+    } catch {
+      try {
+        const res = await settingsApi.getInstitute();
+        currentInstituteName = res?.institute_name?.trim() || '';
+      } catch {
+        currentInstituteName = '';
+      }
+    }
+    const whatsAppUrl = buildWhatsAppLink(
+      studentMobile,
+      buildAdmissionReceiptWhatsAppMessage(data, currentInstituteName)
+    );
     if (whatsAppUrl) {
       window.open(whatsAppUrl, '_blank', 'noopener,noreferrer');
     }
