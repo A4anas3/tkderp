@@ -92,6 +92,7 @@ export function buildPaymentReceiptWhatsAppMessage(data, instituteName = 'THAKUR
 export function buildAdmissionReceiptWhatsAppMessage(data, instituteName = '') {
   const cleanInstituteName = typeof instituteName === 'string' ? instituteName.trim() : '';
   const studentName = data.student_name_snapshot || data.student?.name || data.student_name || 'Student';
+  const studentId = data.student_reg_no || data.student_code || data.student?.student_code || data.student?.registration_no || '—';
   const voucherNo = data.purchase_transaction_id || data.admission_number || '—';
   const admissionDate = formatSlipDate(data.admission_date);
   const totalPayable = formatINR(data.total_payable || 0);
@@ -110,6 +111,7 @@ export function buildAdmissionReceiptWhatsAppMessage(data, instituteName = '') {
     ? `Welcome to ${cleanInstituteName}! Your enrollment has been confirmed:\n\n`
     : `Welcome! Your enrollment has been confirmed:\n\n`;
   msg += `📋 *Invoice Voucher:* ${voucherNo}\n`;
+  msg += `🆔 *Student ID:* ${studentId}\n`;
   msg += `📅 *Admission Date:* ${admissionDate}\n`;
   msg += `📚 *Enrolled Course(s):* ${courses}\n`;
   msg += `💵 *Total Course Fee:* ${totalPayable}\n`;
