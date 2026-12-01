@@ -440,23 +440,27 @@ export default function SubjectsPage() {
         </div>
       ),
     },
-    {
-      header: 'Monthly Fee & Disc.',
-      className: 'text-right font-mono font-bold text-black w-36 whitespace-nowrap',
-      render: (s) => (
-        <div>
-          <div className="font-mono font-bold text-emerald-800 text-sm">
-            ₹{Number(s.default_fee).toFixed(2)}{' '}
-            <span className="text-[10px] text-slate-600 font-sans font-normal">/mo</span>
-          </div>
-          {Number(s.default_discount_percentage) > 0 && (
-            <span className="inline-block text-[10px] text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded-full border border-emerald-200 font-sans font-semibold mt-0.5">
-              {Number(s.default_discount_percentage).toFixed(0)}% Disc.
-            </span>
-          )}
-        </div>
-      ),
-    },
+    ...(!isTeacher
+      ? [
+          {
+            header: 'Monthly Fee & Disc.',
+            className: 'text-right font-mono font-bold text-black w-36 whitespace-nowrap',
+            render: (s) => (
+              <div>
+                <div className="font-mono font-bold text-emerald-800 text-sm">
+                  ₹{Number(s.default_fee).toFixed(2)}{' '}
+                  <span className="text-[10px] text-slate-600 font-sans font-normal">/mo</span>
+                </div>
+                {Number(s.default_discount_percentage) > 0 && (
+                  <span className="inline-block text-[10px] text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded-full border border-emerald-200 font-sans font-semibold mt-0.5">
+                    {Number(s.default_discount_percentage).toFixed(0)}% Disc.
+                  </span>
+                )}
+              </div>
+            ),
+          },
+        ]
+      : []),
     {
       header: 'Status',
       className: 'text-center w-24 whitespace-nowrap',
@@ -690,20 +694,22 @@ export default function SubjectsPage() {
                             {s.schedule || 'Flexible'}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
-                          <span className="text-slate-700 font-semibold">Monthly Fee:</span>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-bold text-emerald-800 text-sm">
-                              ₹{Number(s.default_fee).toFixed(0)}
-                            </span>
-                            <span className="text-[10px] text-slate-600 font-normal">/mo</span>
-                            {Number(s.default_discount_percentage) > 0 && (
-                              <span className="text-[10px] text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded-full border border-emerald-200 font-bold">
-                                {Number(s.default_discount_percentage).toFixed(0)}% off
+                        {!isTeacher && (
+                          <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
+                            <span className="text-slate-700 font-semibold">Monthly Fee:</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-bold text-emerald-800 text-sm">
+                                ₹{Number(s.default_fee).toFixed(0)}
                               </span>
-                            )}
+                              <span className="text-[10px] text-slate-600 font-normal">/mo</span>
+                              {Number(s.default_discount_percentage) > 0 && (
+                                <span className="text-[10px] text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded-full border border-emerald-200 font-bold">
+                                  {Number(s.default_discount_percentage).toFixed(0)}% off
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
                     </div>
 

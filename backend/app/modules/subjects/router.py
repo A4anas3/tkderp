@@ -31,6 +31,15 @@ from app.common.pagination import PaginationParams, PageResponse
 router = APIRouter(prefix="/api/subjects", tags=["Subjects"])
 logger = logging.getLogger("app.subjects")
 
+
+def _serialize_subject_for_user(subject: Subject, teacher_mode: bool) -> SubjectResponse:
+    """Serialize a Subject ORM row, stripping fee/discount fields for teacher-role callers."""
+    resp = SubjectResponse.model_validate(subject)
+    if teacher_mode:
+        return resp.model_copy(update={"default_fee": None, "default_discount_percentage": None})
+    return resp
+
+
 @router.get("", response_model=PageResponse[SubjectResponse])
 async def list_subjects(
     page: int = Query(1, ge=1),
@@ -40,6 +49,7 @@ async def list_subjects(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_staff)
 ):
+    teacher_mode = is_teacher_user(current_user)
     cache_key = make_cache_key(
         "subjects", "list", user_scope(current_user),
         page=page, page_size=page_size, search=search, status_filter=status_filter,
@@ -67,7 +77,7 @@ async def list_subjects(
         query = query.where(Subject.status == status_filter)
         count_query = count_query.where(Subject.status == status_filter)
 
-    if is_teacher_user(current_user):
+    if teacher_mode:
         teacher = await resolve_teacher_for_user(db, current_user)
         if not teacher:
             resp = PageResponse.create(items=[], total=0, params=PaginationParams(page=page, page_size=page_size))
@@ -82,7 +92,7 @@ async def list_subjects(
     offset = (page - 1) * page_size
     query = query.order_by(Subject.name.asc()).offset(offset).limit(page_size)
     items_result = await db.execute(query)
-    items = items_result.scalars().all()
+    items = [_serialize_subject_for_user(s, teacher_mode) for s in items_result.scalars().all()]
 
     resp = PageResponse.create(items=items, total=total, params=PaginationParams(page=page, page_size=page_size))
     await cache_set(cache_key, resp, ttl=TTL_LONG, model=PageResponse[SubjectResponse])
@@ -94,12 +104,13 @@ async def get_all_active_subjects(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_staff)
 ):
+    teacher_mode = is_teacher_user(current_user)
     cache_key = make_cache_key("subjects", "all", user_scope(current_user), all_institute=all_institute)
     hit, cached = await cache_get(cache_key)
     if hit:
         return cached
     query = select(Subject).where(Subject.status == "ACTIVE")
-    if is_teacher_user(current_user):
+    if teacher_mode:
         teacher = await resolve_teacher_for_user(db, current_user)
         if not teacher:
             await cache_set(cache_key, [], ttl=TTL_LONG, model=list[SubjectResponse])
@@ -107,7 +118,7 @@ async def get_all_active_subjects(
         query = query.where(Subject.teacher_id == teacher.id)
 
     result = await db.execute(query.order_by(Subject.name.asc()))
-    items = result.scalars().all()
+    items = [_serialize_subject_for_user(s, teacher_mode) for s in result.scalars().all()]
     await cache_set(cache_key, items, ttl=TTL_LONG, model=list[SubjectResponse])
     return items
 
@@ -465,6 +476,7 @@ async def get_subject(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_staff)
 ):
+    teacher_mode = is_teacher_user(current_user)
     cache_key = make_cache_key("subjects", "detail", subject_id, user_scope(current_user))
     hit, cached = await cache_get(cache_key)
     if hit:
@@ -473,15 +485,16 @@ async def get_subject(
     subject = res.scalar_one_or_none()
     if not subject:
         raise HTTPException(status_code=404, detail="Subject not found")
-    if is_teacher_user(current_user):
+    if teacher_mode:
         teacher = await resolve_teacher_for_user(db, current_user)
         if not teacher or subject.teacher_id != teacher.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: you are not assigned to this subject",
             )
-    await cache_set(cache_key, subject, ttl=TTL_LONG, model=SubjectResponse)
-    return subject
+    resp = _serialize_subject_for_user(subject, teacher_mode)
+    await cache_set(cache_key, resp, ttl=TTL_LONG, model=SubjectResponse)
+    return resp
 
 @router.put("/{subject_id}", response_model=SubjectResponse)
 async def update_subject(

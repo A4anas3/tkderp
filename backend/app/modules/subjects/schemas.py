@@ -50,6 +50,8 @@ class SubjectResponse(SubjectBase):
     id: uuid.UUID
     subject_code: str
     code: Optional[str] = None
+    default_fee: Optional[Decimal] = Field(default=None, ge=0)
+    default_discount_percentage: Optional[Decimal] = Field(default=None, ge=0, le=100)
 
     @model_validator(mode="after")
     def populate_timing_and_teacher(self):

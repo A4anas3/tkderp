@@ -130,7 +130,7 @@ export default function SubjectDetailPage() {
             subject_id: sData.id,
             subject_name: sData.name,
             subject_code: sData.subject_code,
-            default_fee: sData.default_fee || 0,
+            default_fee: sData.default_fee ?? null,
             teacher_id: sData.teacher_id,
             teacher_name: sData.teacher_name_snapshot,
             enrolled_count: 0,
@@ -365,7 +365,10 @@ export default function SubjectDetailPage() {
               </span>
             </div>
             <p className="text-xs text-slate-500 font-medium mt-0.5">
-              Standard Monthly Fee: ₹{Number(subject.default_fee || 0).toFixed(2)} • {activeCount} active course enrollments ({totalEnrollments} total cycles across {uniqueStudentsCount} scholars)
+              {!isTeacher && (
+                <>Standard Monthly Fee: ₹{Number(subject.default_fee || 0).toFixed(2)} • </>
+              )}
+              {activeCount} active course enrollments ({totalEnrollments} total cycles across {uniqueStudentsCount} scholars)
             </p>
           </div>
         </div>
@@ -906,7 +909,7 @@ export default function SubjectDetailPage() {
       )}
 
       {/* TAB 2: Dedicated Revenue & Fee Breakup View */}
-      {activeTab === 'BREAKUP' && (
+      {activeTab === 'BREAKUP' && !isTeacher && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-2xs space-y-4 p-4 sm:p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
             <div>
@@ -923,12 +926,14 @@ export default function SubjectDetailPage() {
 
           {/* Breakup Summary Metric Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-500 block">Base Tuition Fee</span>
-              <span className="font-mono font-bold text-black text-sm">
-                ₹{Number(subject.default_fee || 0).toFixed(2)}/mo
-              </span>
-            </div>
+            {!isTeacher && (
+              <div>
+                <span className="text-[10px] uppercase font-bold text-slate-500 block">Base Tuition Fee</span>
+                <span className="font-mono font-bold text-black text-sm">
+                  ₹{Number(subject.default_fee || 0).toFixed(2)}/mo
+                </span>
+              </div>
+            )}
             <div>
               <span className="text-[10px] uppercase font-bold text-slate-500 block">Total Invoiced</span>
               <span className="font-mono font-bold text-black text-sm">
