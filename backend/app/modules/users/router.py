@@ -235,7 +235,7 @@ async def create_user(
         db.add(
             AuditLog(
                 user_id=admin.id,
-                action="USER_CREATED",
+                action="EMPLOYEE_CREATED",
                 entity_type="USER",
                 entity_id=new_user.id,
                 details=json.dumps({
@@ -249,11 +249,11 @@ async def create_user(
         )
         await db.commit()
     except Exception:
-        logger.exception("Failed to write audit log for USER_CREATED")
+        logger.exception("Failed to write audit log for EMPLOYEE_CREATED")
         try:
             await db.rollback()
         except Exception:
-            logger.exception("Failed to rollback session after USER_CREATED audit failure")
+            logger.exception("Failed to rollback session after EMPLOYEE_CREATED audit failure")
     await invalidate_user_cache()
     return resp
 
@@ -391,7 +391,10 @@ async def update_user(
                     detail="Email already in use by another staff account",
                 )
             user.email = clean_email
+    old_role = user.role
+    role_changed = False
     if req.role is not None:
+        role_changed = req.role.strip().upper() != (old_role or "").strip().upper()
         user.role = req.role
     if req.status is not None:
         user.status = req.status
@@ -443,10 +446,35 @@ async def update_user(
             raise HTTPException(status_code=400, detail="Email already in use by another staff account")
         raise HTTPException(status_code=400, detail="Could not update staff account")
     await db.refresh(user)
+    resp = UserResponse.model_validate(user)
+    if role_changed:
+        try:
+            db.add(
+                AuditLog(
+                    user_id=admin.id,
+                    action="USER_ROLE_CHANGED",
+                    entity_type="USER",
+                    entity_id=user.id,
+                    details=json.dumps({
+                        "user_id": str(user.id),
+                        "employee_id": user.employee_id,
+                        "full_name": user.full_name,
+                        "old_role": old_role,
+                        "new_role": user.role,
+                    }),
+                )
+            )
+            await db.commit()
+        except Exception:
+            logger.exception("Failed to write audit log for USER_ROLE_CHANGED")
+            try:
+                await db.rollback()
+            except Exception:
+                logger.exception("Failed to rollback session after USER_ROLE_CHANGED audit failure")
     await invalidate_user_cache()
     if teacher_synced:
         await invalidate_teacher_cache()
-    return UserResponse.model_validate(user)
+    return resp
 
 @router.post("/{user_id}/reset-password")
 async def reset_password(
