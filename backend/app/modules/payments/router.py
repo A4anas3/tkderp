@@ -475,9 +475,12 @@ async def update_payment(
     )
     admission = adm_res.scalar_one()
 
-    if payload.amount is not None and payload.amount != payment.amount:
+    if (
+        (payload.amount is not None and payload.amount != payment.amount)
+        or (payload.waive_amount is not None and payload.waive_amount > Decimal("0.00"))
+    ):
         if not payload.edit_reason or not payload.edit_reason.strip():
-            raise HTTPException(status_code=400, detail="edit_reason is required when changing payment amount")
+            raise HTTPException(status_code=400, detail="edit_reason is required when changing payment amount or waiving due")
 
     payment, rev_txn = await edit_payment_service(
         db=db,
@@ -490,6 +493,7 @@ async def update_payment(
         new_ref=payload.transaction_reference,
         new_notes=payload.notes,
         new_parts=payload.parts,
+        waive_amount=payload.waive_amount,
     )
 
     await db.commit()

@@ -103,6 +103,7 @@ class PaymentUpdate(BaseModel):
     notes: Optional[str] = None
     edit_reason: str = Field(..., min_length=3, max_length=500)
     parts: Optional[List[PaymentPartInput]] = None
+    waive_amount: Optional[Decimal] = None
 
 class RefundCreate(BaseModel):
     admission_id: uuid.UUID

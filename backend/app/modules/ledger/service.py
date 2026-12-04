@@ -469,6 +469,7 @@ async def edit_payment_service(
     new_ref: Optional[str] = None,
     new_notes: Optional[str] = None,
     new_parts: Optional[List[Any]] = None,
+    waive_amount: Optional[Decimal] = Decimal("0.00"),
 ) -> Tuple[Payment, Optional[FinancialTransaction]]:
     """
     Edits an existing payment.
@@ -497,6 +498,21 @@ async def edit_payment_service(
 
     target_amount = rounded_new_amount if rounded_new_amount is not None else round_money(old_amount)
     amount_changed = rounded_new_amount is not None and rounded_new_amount != round_money(old_amount)
+
+    rounded_waive = Decimal("0.00")
+    if waive_amount is not None:
+        raw_waive = Decimal(str(waive_amount))
+        if raw_waive < Decimal("0.00"):
+            raise HTTPException(status_code=400, detail="Waive amount cannot be negative")
+        rounded_waive = round_money(raw_waive)
+
+    if not amount_changed and rounded_waive > Decimal("0.00"):
+        current_due = round_money(admission.balance_due or Decimal("0.00"))
+        if rounded_waive > current_due:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Waive amount ₹{rounded_waive} cannot exceed remaining balance due ₹{current_due}"
+            )
 
     normalized_parts: Optional[List[Tuple[str, Decimal, Optional[str]]]] = None
     if resulting_mode == "SPLIT":
@@ -726,19 +742,38 @@ async def edit_payment_service(
     # 4. Final recompute
     await recompute_admission_totals(admission, db)
 
+    if rounded_waive > Decimal("0.00"):
+        current_due = round_money(admission.balance_due or Decimal("0.00"))
+        if rounded_waive > current_due:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Waive amount ₹{rounded_waive} cannot exceed remaining balance due ₹{current_due}"
+            )
+        await waive_due_service(
+            admission=admission,
+            db=db,
+            current_user=current_user,
+            reason=edit_reason,
+            amount=rounded_waive,
+        )
+
     # 5. Audit Log
+    audit_details = {
+        "payment_number": payment.payment_number,
+        "student_id": str(admission.student_id),
+        "old_amount": float(old_amount),
+        "new_amount": float(payment.amount),
+        "edit_reason": edit_reason
+    }
+    if rounded_waive > Decimal("0.00"):
+        audit_details["waive_amount"] = float(rounded_waive)
+
     audit = AuditLog(
         user_id=current_user.id,
         action="PAYMENT_EDITED",
         entity_type="PAYMENT",
         entity_id=payment.id,
-        details=json.dumps({
-            "payment_number": payment.payment_number,
-            "student_id": str(admission.student_id),
-            "old_amount": float(old_amount),
-            "new_amount": float(payment.amount),
-            "edit_reason": edit_reason
-        })
+        details=json.dumps(audit_details)
     )
     db.add(audit)
 
