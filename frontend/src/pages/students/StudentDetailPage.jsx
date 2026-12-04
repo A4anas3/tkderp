@@ -2499,7 +2499,7 @@ export default function StudentDetailPage() {
                           className="flex-1 justify-center"
                           title="Edit subject & overall discounts on this invoice"
                         >
-                          Edit Discount
+                          Edit
                         </Button>
                       )}
 
@@ -2784,7 +2784,7 @@ export default function StudentDetailPage() {
                                 }}
                                 title="Edit subject & overall discounts on this invoice"
                               >
-                                Edit Discount
+                                Edit
                               </Button>
                             )}
 
