@@ -2247,13 +2247,6 @@ export default function StudentDetailPage() {
             itemLabel="history records"
             className="rounded-lg border border-slate-200"
           />
-
-          {/* Demos Section in History Tab */}
-          {demos.length > 0 && (
-            <div className="pt-2">
-              {renderDemosSection()}
-            </div>
-          )}
         </div>
       )}
 
