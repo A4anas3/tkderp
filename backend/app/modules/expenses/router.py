@@ -2,8 +2,8 @@ import uuid
 import json
 import calendar
 import logging
-from datetime import date, datetime
-from decimal import Decimal
+from datetime import date, datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Union
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +23,7 @@ from app.core.dependencies import require_staff, require_cashier_or_admin, requi
 from app.database.models import ExpenseCategory, Expense, SalaryRecord, User, AuditLog, Teacher, TeacherAttendance
 from app.modules.expenses.schemas import (
     ExpenseCategoryCreate, ExpenseCategoryResponse,
-    ExpenseCreate, ExpenseResponse, ExpensePageResponse,
+    ExpenseCreate, ExpenseUpdate, ExpenseResponse, ExpensePageResponse,
     SalaryRecordCreate, SalaryRecordResponse, SalaryPageResponse, PaySalaryRequest,
     SalaryFilterStaffOption, SalaryFilterOptionsResponse, SalarySlipResponse,
     resolve_paid_leave_split,
@@ -262,6 +262,154 @@ async def create_expense(
         transaction_reference=expense.transaction_reference,
         notes=expense.notes,
         added_by=expense.added_by
+    )
+
+
+VALID_EXPENSE_PAYMENT_MODES = {"CASH", "UPI", "BANK_TRANSFER", "CARD", "OTHER"}
+
+
+@router.patch("/{expense_id}", response_model=ExpenseResponse)
+async def update_expense(
+    expense_id: uuid.UUID,
+    payload: ExpenseUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cashier_or_admin),
+):
+    if not payload.edit_reason or not payload.edit_reason.strip():
+        raise HTTPException(status_code=400, detail="edit_reason is required")
+    clean_reason = payload.edit_reason.strip()
+
+    res = await db.execute(
+        select(Expense)
+        .options(selectinload(Expense.category))
+        .where(Expense.id == expense_id)
+    )
+    expense = res.scalar_one_or_none()
+    if not expense:
+        raise HTTPException(status_code=404, detail="Expense not found")
+
+    provided = payload.model_fields_set
+    changes: dict[str, dict] = {}
+    category_name = expense.category.name if expense.category else None
+
+    if "category_id" in provided:
+        if payload.category_id is None:
+            raise HTTPException(status_code=400, detail="category_id cannot be null")
+        c_res = await db.execute(
+            select(ExpenseCategory).where(ExpenseCategory.id == payload.category_id)
+        )
+        new_cat = c_res.scalar_one_or_none()
+        if not new_cat:
+            raise HTTPException(status_code=404, detail="Expense category not found")
+        if payload.category_id != expense.category_id:
+            changes["category_id"] = {
+                "old": str(expense.category_id),
+                "new": str(payload.category_id),
+            }
+            changes["category_name"] = {
+                "old": category_name,
+                "new": new_cat.name,
+            }
+            expense.category_id = payload.category_id
+            expense.category = new_cat
+            category_name = new_cat.name
+
+    if "title" in provided:
+        if payload.title is None or len(payload.title.strip()) < 2 or len(payload.title.strip()) > 200:
+            raise HTTPException(status_code=400, detail="Title must be between 2 and 200 characters")
+        clean_title = payload.title.strip()
+        if clean_title != expense.title:
+            changes["title"] = {"old": expense.title, "new": clean_title}
+            expense.title = clean_title
+
+    if "amount" in provided:
+        if payload.amount is None or payload.amount <= Decimal("0"):
+            raise HTTPException(status_code=400, detail="Amount must be greater than 0")
+        old_amt = Decimal(str(expense.amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        new_amt = Decimal(str(payload.amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if new_amt != old_amt:
+            changes["amount"] = {"old": float(old_amt), "new": float(new_amt)}
+            expense.amount = new_amt
+
+    if "expense_date" in provided:
+        if payload.expense_date is None:
+            raise HTTPException(status_code=400, detail="expense_date cannot be null")
+        if payload.expense_date != expense.expense_date:
+            changes["expense_date"] = {
+                "old": str(expense.expense_date),
+                "new": str(payload.expense_date),
+            }
+            expense.expense_date = payload.expense_date
+
+    if "payment_mode" in provided:
+        if payload.payment_mode is None:
+            raise HTTPException(status_code=400, detail="payment_mode cannot be null")
+        clean_mode = payload.payment_mode.strip().upper()
+        if clean_mode not in VALID_EXPENSE_PAYMENT_MODES:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid payment_mode. Must be one of CASH, UPI, BANK_TRANSFER, CARD, OTHER",
+            )
+        if clean_mode != expense.payment_mode:
+            changes["payment_mode"] = {"old": expense.payment_mode, "new": clean_mode}
+            expense.payment_mode = clean_mode
+
+    if "transaction_reference" in provided:
+        clean_ref = (
+            payload.transaction_reference.strip()
+            if isinstance(payload.transaction_reference, str)
+            else None
+        )
+        if clean_ref == "":
+            clean_ref = None
+        if clean_ref is not None and len(clean_ref) > 100:
+            raise HTTPException(status_code=400, detail="transaction_reference cannot exceed 100 characters")
+        if clean_ref != expense.transaction_reference:
+            changes["transaction_reference"] = {
+                "old": expense.transaction_reference,
+                "new": clean_ref,
+            }
+            expense.transaction_reference = clean_ref
+
+    if "notes" in provided:
+        clean_notes = payload.notes.strip() if isinstance(payload.notes, str) else None
+        if clean_notes == "":
+            clean_notes = None
+        if clean_notes != expense.notes:
+            changes["notes"] = {"old": expense.notes, "new": clean_notes}
+            expense.notes = clean_notes
+
+    audit = AuditLog(
+        user_id=current_user.id,
+        action="EXPENSE_EDITED",
+        entity_type="EXPENSE",
+        entity_id=expense.id,
+        details=json.dumps({
+            "expense_id": str(expense.id),
+            "title": expense.title,
+            "edited_by": current_user.full_name or current_user.email,
+            "edited_by_id": str(current_user.id),
+            "edited_at": datetime.now(timezone.utc).isoformat(),
+            "edit_reason": clean_reason,
+            "changes": changes,
+        }),
+    )
+    db.add(audit)
+    await db.commit()
+    await db.refresh(expense)
+    await invalidate_expense_and_salary_cache()
+
+    return ExpenseResponse(
+        id=expense.id,
+        category_id=expense.category_id,
+        category_name=category_name,
+        title=expense.title,
+        amount=expense.amount,
+        expense_date=expense.expense_date,
+        payment_mode=expense.payment_mode,
+        transaction_reference=expense.transaction_reference,
+        notes=expense.notes,
+        added_by=expense.added_by,
     )
 
 async def _get_teacher_attendance_counts(

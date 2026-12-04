@@ -14,6 +14,7 @@ import {
   Filter,
   RotateCcw,
   Printer,
+  Edit2,
 } from 'lucide-react';
 import DataTable from '../../components/common/DataTable';
 import Modal from '../../components/common/Modal';
@@ -25,6 +26,7 @@ import PaginationBar from '../../components/common/PaginationBar';
 import SalarySlipModal from '../../components/receipts/SalarySlipModal';
 import { expenseApi, teacherApi } from '../../services/allApis';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 import { parseMonthYear } from '../../utils/calendarUtils';
 
 const getMonthStrings = () => {
@@ -73,6 +75,8 @@ const formatPaidLeaveBreakup = (totalPaidLeave, attendancePaidLeave) => {
 
 export default function ExpensesPage() {
   const { success, error } = useToast();
+  const { isAdmin, isCashier } = useAuth();
+  const canEditExpense = isAdmin || isCashier;
   const [activeTab, setActiveTab] = useState('daily'); // 'daily' | 'salaries' | 'categories'
 
   const { currentMonth: curMonthStr, lastMonth: prevMonthStr } = useMemo(() => getMonthStrings(), []);
@@ -107,6 +111,19 @@ export default function ExpensesPage() {
     payment_mode: 'CASH',
     transaction_reference: '',
     notes: '',
+  });
+  const [editExpModalOpen, setEditExpModalOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState(null);
+  const [editExpError, setEditExpError] = useState('');
+  const [editExpForm, setEditExpForm] = useState({
+    category_id: '',
+    title: '',
+    amount: '',
+    expense_date: '',
+    payment_mode: 'CASH',
+    transaction_reference: '',
+    notes: '',
+    edit_reason: '',
   });
 
   // Salaries
@@ -554,6 +571,90 @@ export default function ExpensesPage() {
     }
   };
 
+  // Edit Daily Expense
+  const handleOpenEditExpense = (exp) => {
+    setEditingExpense(exp);
+    setEditExpForm({
+      category_id: exp.category_id || '',
+      title: exp.title || '',
+      amount: exp.amount != null ? String(exp.amount) : '',
+      expense_date: exp.expense_date || new Date().toISOString().split('T')[0],
+      payment_mode: exp.payment_mode || 'CASH',
+      transaction_reference: exp.transaction_reference || '',
+      notes: exp.notes || '',
+      edit_reason: '',
+    });
+    setEditExpError('');
+    setEditExpModalOpen(true);
+  };
+
+  const handleCloseEditExpense = () => {
+    setEditExpModalOpen(false);
+    setEditingExpense(null);
+    setEditExpError('');
+  };
+
+  const handleUpdateExpense = async (e) => {
+    e.preventDefault();
+    if (!editingExpense) return;
+
+    if (!editExpForm.title.trim() || editExpForm.title.trim().length < 2) {
+      const msg = 'Expense title is required (at least 2 characters)';
+      setEditExpError(msg);
+      error(msg);
+      return;
+    }
+    if (!editExpForm.category_id) {
+      const msg = 'Please select an expense category';
+      setEditExpError(msg);
+      error(msg);
+      return;
+    }
+    const parsedAmt = parseFloat(editExpForm.amount);
+    if (editExpForm.amount === '' || isNaN(parsedAmt) || parsedAmt <= 0) {
+      const msg = 'Amount must be greater than 0';
+      setEditExpError(msg);
+      error(msg);
+      return;
+    }
+    if (!editExpForm.expense_date) {
+      const msg = 'Expense date is required';
+      setEditExpError(msg);
+      error(msg);
+      return;
+    }
+    if (!editExpForm.edit_reason.trim()) {
+      const msg = 'Reason for editing is required';
+      setEditExpError(msg);
+      error(msg);
+      return;
+    }
+
+    setEditExpError('');
+    setSubmitting(true);
+    try {
+      await expenseApi.updateExpense(editingExpense.id, {
+        category_id: editExpForm.category_id,
+        title: editExpForm.title.trim(),
+        amount: parsedAmt,
+        expense_date: editExpForm.expense_date,
+        payment_mode: editExpForm.payment_mode,
+        transaction_reference: editExpForm.transaction_reference.trim() || null,
+        notes: editExpForm.notes.trim() || null,
+        edit_reason: editExpForm.edit_reason.trim(),
+      });
+      success('Expense updated successfully');
+      handleCloseEditExpense();
+      await loadExpenses();
+    } catch (err) {
+      const msg = err.message || 'Failed to update expense';
+      setEditExpError(msg);
+      error(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   // Create Salary Record & Disburse Payment in One Click
   const handleCreateSalary = async (e) => {
     e.preventDefault();
@@ -771,6 +872,27 @@ export default function ExpensesPage() {
       accessor: 'notes',
       className: 'text-xs text-slate-500 max-w-xs truncate',
     },
+    ...(canEditExpense
+      ? [
+          {
+            header: 'Actions',
+            className: 'text-right w-24 whitespace-nowrap',
+            render: (exp) => (
+              <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                <Button
+                  size="xs"
+                  variant="amber"
+                  icon={Edit2}
+                  onClick={() => handleOpenEditExpense(exp)}
+                  title="Edit Expense"
+                >
+                  Edit
+                </Button>
+              </div>
+            ),
+          },
+        ]
+      : []),
   ];
 
   const salaryColumns = [
@@ -1442,6 +1564,152 @@ export default function ExpensesPage() {
             </Button>
             <Button type="submit" variant="primary" loading={submitting}>
               Record Expense
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Expense Modal */}
+      <Modal
+        isOpen={editExpModalOpen}
+        onClose={handleCloseEditExpense}
+        title="Edit Expense"
+        subtitle="Update expense details — all changes are recorded in the audit log"
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleUpdateExpense} noValidate className="space-y-3">
+          {editExpError && (
+            <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+              <span>{editExpError}</span>
+            </div>
+          )}
+
+          <Input
+            label="Expense Title / Description"
+            value={editExpForm.title}
+            onChange={(e) => {
+              setEditExpForm({ ...editExpForm, title: e.target.value });
+              if (editExpError) setEditExpError('');
+            }}
+            placeholder="e.g. Tea & Refreshments for Faculty"
+            required
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-black mb-1">
+                Category <span className="text-rose-600">*</span>
+              </label>
+              <select
+                value={editExpForm.category_id}
+                onChange={(e) => {
+                  setEditExpForm({ ...editExpForm, category_id: e.target.value });
+                  if (editExpError) setEditExpError('');
+                }}
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-black focus:outline-none focus:border-odoo-600"
+                required
+              >
+                <option value="">Select category...</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <Input
+              label="Amount (₹)"
+              type="number"
+              step="0.01"
+              min="0.01"
+              value={editExpForm.amount}
+              onChange={(e) => {
+                setEditExpForm({ ...editExpForm, amount: e.target.value });
+                if (editExpError) setEditExpError('');
+              }}
+              placeholder="e.g. 150.00"
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Expense Date"
+              type="date"
+              value={editExpForm.expense_date}
+              onChange={(e) => {
+                setEditExpForm({ ...editExpForm, expense_date: e.target.value });
+                if (editExpError) setEditExpError('');
+              }}
+              required
+            />
+
+            <Select
+              label="Payment Mode"
+              value={editExpForm.payment_mode}
+              onChange={(e) => {
+                setEditExpForm({ ...editExpForm, payment_mode: e.target.value });
+                if (editExpError) setEditExpError('');
+              }}
+              options={[
+                { value: 'CASH', label: 'Cash' },
+                { value: 'UPI', label: 'UPI' },
+                { value: 'BANK_TRANSFER', label: 'Bank Transfer' },
+                { value: 'CARD', label: 'Card' },
+                { value: 'OTHER', label: 'Other' },
+              ]}
+            />
+          </div>
+
+          <Input
+            label="Transaction Reference (Optional)"
+            value={editExpForm.transaction_reference}
+            onChange={(e) => {
+              setEditExpForm({ ...editExpForm, transaction_reference: e.target.value });
+              if (editExpError) setEditExpError('');
+            }}
+            placeholder="e.g. UPI Ref / Bill No"
+          />
+
+          <Input
+            label="Internal Notes (Optional)"
+            value={editExpForm.notes}
+            onChange={(e) => {
+              setEditExpForm({ ...editExpForm, notes: e.target.value });
+              if (editExpError) setEditExpError('');
+            }}
+            placeholder="e.g. Paid to canteen vendor"
+          />
+
+          <div>
+            <label className="block text-xs font-semibold text-black mb-1">
+              Reason for Editing <span className="text-rose-600">*</span>
+            </label>
+            <textarea
+              value={editExpForm.edit_reason}
+              onChange={(e) => {
+                setEditExpForm({ ...editExpForm, edit_reason: e.target.value });
+                if (editExpError) setEditExpError('');
+              }}
+              placeholder="e.g. Corrected bill amount after verifying receipt"
+              rows={2}
+              className="w-full rounded border border-slate-300 px-3 py-1.5 text-xs text-black bg-white focus:outline-none focus:border-odoo-600 focus:ring-1 focus:ring-odoo-600"
+              required
+              autoFocus
+            />
+            <span className="text-[10px] text-slate-500 block mt-0.5">
+              This reason will be logged permanently in the system audit trail.
+            </span>
+          </div>
+
+          <div className="pt-2 flex justify-end gap-2 border-t border-slate-100">
+            <Button variant="secondary" onClick={handleCloseEditExpense} disabled={submitting}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={submitting} icon={Edit2}>
+              Save Changes
             </Button>
           </div>
         </form>

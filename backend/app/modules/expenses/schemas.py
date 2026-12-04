@@ -31,6 +31,16 @@ class ExpenseBase(BaseModel):
 class ExpenseCreate(ExpenseBase):
     pass
 
+class ExpenseUpdate(BaseModel):
+    category_id: Optional[uuid.UUID] = None
+    title: Optional[str] = None
+    amount: Optional[Decimal] = None
+    expense_date: Optional[date] = None
+    payment_mode: Optional[str] = None
+    transaction_reference: Optional[str] = None
+    notes: Optional[str] = None
+    edit_reason: Optional[str] = None
+
 class ExpenseResponse(ExpenseBase):
     id: uuid.UUID
     category_name: Optional[str] = None

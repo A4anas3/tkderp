@@ -434,6 +434,10 @@ export const expenseApi = {
     const res = await api.post('/expenses', data);
     return res.data;
   },
+  updateExpense: async (id, data) => {
+    const res = await api.patch(`/expenses/${id}`, data);
+    return res.data;
+  },
   listSalaries: async (params) => {
     const res = await api.get('/expenses/salaries', { params });
     return res.data;
