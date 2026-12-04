@@ -3729,6 +3729,7 @@ export default function StudentDetailPage() {
         }}
         admissionId={selectedAdmissionForSlips?.id}
         admissionData={selectedAdmissionForSlips}
+        onSuccess={() => fetchStudentData()}
       />
 
       {/* Collect Payment Modal */}

@@ -7,6 +7,7 @@ import {
   Calendar,
   ChevronRight,
   Sparkles,
+  Edit2,
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import Button from '../common/Button';
@@ -15,9 +16,12 @@ import { admissionApi } from '../../services/allApis';
 import AdmissionReceiptModal from './AdmissionReceiptModal';
 import PaymentReceiptModal from './PaymentReceiptModal';
 import RefundReceiptModal from './RefundReceiptModal';
+import EditPaymentModal from '../modals/EditPaymentModal';
 import ReceiptHeader from './ReceiptHeader';
 import ReceiptFooter, { sanitizeCollectorName } from './ReceiptFooter';
 import { useInstitute } from '../../context/InstituteContext';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import {
   WhatsAppIcon,
   buildWhatsAppLink,
@@ -71,8 +75,12 @@ export default function AdmissionAllSlipsModal({
   onClose,
   admissionId,
   admissionData,
+  onSuccess,
 }) {
   const { institute } = useInstitute();
+  const { isAdmin, isCashier } = useAuth();
+  const { error } = useToast();
+  const canEditPayment = isAdmin || isCashier;
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState(null);
   const [activeTab, setActiveTab] = useState('ALL');
@@ -82,10 +90,11 @@ export default function AdmissionAllSlipsModal({
   const [gstRate, setGstRate] = useState(18.0);
   const [gstNumber, setGstNumber] = useState('09AAACT1234F1Z5');
 
-  // Sub-modal states for individual slip preview
+  // Sub-modal states for individual slip preview & payment edit
   const [viewingAdmission, setViewingAdmission] = useState(null);
   const [viewingReceipt, setViewingReceipt] = useState(null);
   const [viewingRefund, setViewingRefund] = useState(null);
+  const [editingPayment, setEditingPayment] = useState(null);
 
   useEffect(() => {
     // Check cached institute GST settings
@@ -107,6 +116,7 @@ export default function AdmissionAllSlipsModal({
     } else {
       setData(null);
       setPrintMode(false);
+      setEditingPayment(null);
     }
   }, [isOpen, admissionId]);
 
@@ -122,6 +132,7 @@ export default function AdmissionAllSlipsModal({
       }
     } catch (err) {
       console.error('Failed to load admission slips', err);
+      error(err.message || 'Failed to load admission slips');
     } finally {
       setLoading(false);
     }
@@ -201,6 +212,33 @@ export default function AdmissionAllSlipsModal({
     }
   };
 
+  const handleOpenEditPayment = (slip) => {
+    const rawParts = Array.isArray(slip.data?.parts) ? slip.data.parts : [];
+    const fallbackMode =
+      slip.data?.payment_mode ||
+      (rawParts.length > 1 ? 'SPLIT' : rawParts[0]?.mode || slip.mode || 'CASH');
+
+    setEditingPayment({
+      id: slip.id,
+      payment_number: slip.data?.payment_number || slip.slip_number,
+      admission_id: data?.admission_id || admissionId,
+      student_name: slip.data?.student_name || data?.student_name || admissionData?.student_name,
+      amount: slip.data?.amount ?? slip.amount,
+      payment_mode: fallbackMode,
+      parts: rawParts,
+      transaction_reference: slip.data?.transaction_reference ?? slip.ref ?? '',
+      notes: slip.notes ?? '',
+      admission_balance_due: data?.balance_due ?? admissionData?.balance_due,
+    });
+  };
+
+  const handleEditPaymentSuccess = async (updatedPayment) => {
+    await loadSlips();
+    if (onSuccess) {
+      await onSuccess(updatedPayment);
+    }
+  };
+
   const admNo = data?.admission_number || admissionData?.admission_number || 'Admission';
   const totalBilled = Number(data?.total_payable || 0);
   const totalPaid = Number(data?.amount_paid || 0);
@@ -228,7 +266,7 @@ export default function AdmissionAllSlipsModal({
   return (
     <>
       <Modal
-        isOpen={isOpen && !viewingAdmission && !viewingReceipt && !viewingRefund}
+        isOpen={isOpen && !viewingAdmission && !viewingReceipt && !viewingRefund && !editingPayment}
         onClose={onClose}
         title={`All Slips & Receipts — ${admNo}`}
         maxWidth="max-w-3xl"
@@ -914,14 +952,27 @@ export default function AdmissionAllSlipsModal({
                                 </span>
                               </div>
 
-                              <Button
-                                size="xs"
-                                variant="indigo"
-                                icon={Printer}
-                                onClick={() => handleOpenSlip(slip)}
-                              >
-                                View / Print Slip
-                              </Button>
+                              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                {isPayment && canEditPayment && (
+                                  <Button
+                                    size="xs"
+                                    variant="edit"
+                                    icon={Edit2}
+                                    onClick={() => handleOpenEditPayment(slip)}
+                                    title="Edit payment amount, mode, reference, notes, or waive due"
+                                  >
+                                    Edit
+                                  </Button>
+                                )}
+                                <Button
+                                  size="xs"
+                                  variant="indigo"
+                                  icon={Printer}
+                                  onClick={() => handleOpenSlip(slip)}
+                                >
+                                  View / Print Slip
+                                </Button>
+                              </div>
                             </div>
                           </div>
                         );
@@ -968,6 +1019,13 @@ export default function AdmissionAllSlipsModal({
         isOpen={!!viewingRefund}
         onClose={() => setViewingRefund(null)}
         refund={viewingRefund}
+      />
+
+      <EditPaymentModal
+        isOpen={!!editingPayment}
+        onClose={() => setEditingPayment(null)}
+        payment={editingPayment}
+        onSuccess={handleEditPaymentSuccess}
       />
     </>
   );

@@ -56,15 +56,19 @@ export default function AdmissionDetailPage() {
   const [revoking, setRevoking] = useState(false);
   const [restoring, setRestoring] = useState(false);
 
-  const loadAdmission = useCallback(async () => {
-    setLoading(true);
+  const loadAdmission = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const data = await admissionApi.get(id, { items_page: itemsPage, items_page_size: 50 });
       setAdmission(data);
     } catch (err) {
       error(err.message || 'Failed to load admission details');
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [id, itemsPage, error]);
 
@@ -581,6 +585,7 @@ export default function AdmissionDetailPage() {
         onClose={() => setAllSlipsModalOpen(false)}
         admissionId={admission?.id}
         admissionData={admission}
+        onSuccess={() => loadAdmission(true)}
       />
 
       {/* Slip Modal */}
