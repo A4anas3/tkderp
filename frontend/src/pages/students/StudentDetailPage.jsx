@@ -2504,7 +2504,7 @@ export default function StudentDetailPage() {
                             setEditDiscountModalOpen(true);
                           }}
                           className="flex-1 justify-center"
-                          title="Edit overall discount on this invoice"
+                          title="Edit subject & overall discounts on this invoice"
                         >
                           Edit Discount
                         </Button>
@@ -2789,7 +2789,7 @@ export default function StudentDetailPage() {
                                   setSelectedAdmissionForDiscount(adm);
                                   setEditDiscountModalOpen(true);
                                 }}
-                                title="Edit overall discount on this invoice"
+                                title="Edit subject & overall discounts on this invoice"
                               >
                                 Edit Discount
                               </Button>

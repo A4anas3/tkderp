@@ -277,8 +277,16 @@ class UpdateAdmissionGSTRequest(BaseModel):
     gst_rate: Optional[Decimal] = Field(default=Decimal("18.00"), ge=0)
     gst_number: Optional[str] = None
 
+class AdmissionItemDiscountUpdate(BaseModel):
+    item_id: uuid.UUID
+    discount_type: str = "NONE"
+    discount_value: Optional[Decimal] = Decimal("0.00")
+
 class UpdateAdmissionDiscountRequest(BaseModel):
+    overall_discount_type: Optional[str] = None
+    overall_discount_value: Optional[Decimal] = None
     overall_discount: Optional[Decimal] = None
+    items: Optional[List[AdmissionItemDiscountUpdate]] = None
     edit_reason: Optional[str] = None
 
 class AdmissionSlipsResponse(BaseModel):

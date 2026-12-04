@@ -938,6 +938,8 @@ async def get_admission_slips(
                 "schedule": (itm.subject.schedule if getattr(itm, "subject", None) and itm.subject.schedule else itm.schedule),
                 "timing": (itm.subject.schedule if getattr(itm, "subject", None) and itm.subject.schedule else itm.schedule),
                 "original_price": float(itm.original_price),
+                "discount_type": itm.discount_type,
+                "discount_value": float(itm.discount_value),
                 "discount_amount": float(itm.discount_amount),
                 "overall_discount_share": float(itm.overall_discount_share),
                 "net_price": float(itm.net_price),
@@ -1263,21 +1265,26 @@ async def update_admission_discount(
     current_user: User = Depends(require_cashier_or_admin)
 ):
     """
-    Edit the overall discount amount on an existing admission invoice.
+    Edit per-item and/or overall discounts (NONE / FIXED / PERCENTAGE) on an existing admission invoice.
     Cashier + Admin only. Mandatory edit_reason, audit-logged.
-    Recomputes and persists total_discount, taxable_base, gst_amount, total_payable,
-    balance_due, payment_status, and keeps per-item balance_due in sync.
+    Reuses calculate_admission_financials for per-item discount_amount and overall_discount_share,
+    recomputes and persists stored columns (item net_price, overall_discount_share, balance_due;
+    admission individual_discount_total, overall_discount_*, total_discount, taxable_base,
+    gst_amount, total_payable, balance_due, payment_status), and invalidates caches.
     """
     if not payload.edit_reason or not payload.edit_reason.strip():
         raise HTTPException(status_code=400, detail="edit_reason is required")
     clean_reason = payload.edit_reason.strip()
 
-    if payload.overall_discount is None:
-        raise HTTPException(status_code=400, detail="overall_discount is required")
-
-    new_overall_discount = round_money(Decimal(str(payload.overall_discount)))
-    if new_overall_discount < Decimal("0.00"):
-        raise HTTPException(status_code=400, detail="overall_discount cannot be negative")
+    if (
+        payload.overall_discount_type is None
+        and payload.overall_discount is None
+        and not payload.items
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Provide overall_discount_type/overall_discount_value, overall_discount, or items to update"
+        )
 
     stmt = (
         select(Admission)
@@ -1294,29 +1301,167 @@ async def update_admission_discount(
     if not admission:
         raise HTTPException(status_code=404, detail="Admission invoice not found")
 
+    items_list = list(admission.items or [])
+    items_by_id = {itm.id: itm for itm in items_list}
     subtotal = admission.subtotal or Decimal("0.00")
-    if new_overall_discount > subtotal:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Overall discount (₹{new_overall_discount}) cannot exceed invoice subtotal (₹{subtotal})"
-        )
 
+    # Validate per-item discount updates
+    seen_item_ids = set()
+    item_updates_map = {}
+    for item_upd in (payload.items or []):
+        if item_upd.item_id in seen_item_ids:
+            raise HTTPException(status_code=400, detail=f"Duplicate item_id {item_upd.item_id} in items list")
+        seen_item_ids.add(item_upd.item_id)
+        if item_upd.item_id not in items_by_id:
+            raise HTTPException(status_code=400, detail=f"Item {item_upd.item_id} does not belong to this admission")
+
+        itm = items_by_id[item_upd.item_id]
+        d_type = (item_upd.discount_type or "").strip().upper()
+        if d_type not in ("NONE", "FIXED", "PERCENTAGE"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid discount_type '{item_upd.discount_type}' for {itm.item_name_snapshot}. Must be NONE, FIXED, or PERCENTAGE."
+            )
+
+        raw_val = item_upd.discount_value if item_upd.discount_value is not None else Decimal("0.00")
+        d_val = round_money(Decimal(str(raw_val)))
+        if d_val < Decimal("0.00"):
+            raise HTTPException(status_code=400, detail=f"Discount for {itm.item_name_snapshot} cannot be negative")
+
+        item_fee = itm.original_price or Decimal("0.00")
+        if d_type == "NONE":
+            d_val = Decimal("0.00")
+        elif d_type == "FIXED":
+            if d_val > item_fee:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Fixed discount (₹{d_val}) for {itm.item_name_snapshot} cannot exceed its fee (₹{item_fee})"
+                )
+        elif d_type == "PERCENTAGE":
+            if d_val > Decimal("100.00"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Percentage discount for {itm.item_name_snapshot} must be between 0 and 100"
+                )
+
+        item_updates_map[itm.id] = {
+            "discount_type": d_type,
+            "discount_value": d_val,
+        }
+
+    # Resolve and validate overall discount type + value
+    if payload.overall_discount_type is not None:
+        new_ov_type = payload.overall_discount_type.strip().upper()
+        if new_ov_type not in ("NONE", "FIXED", "PERCENTAGE"):
+            raise HTTPException(status_code=400, detail="overall_discount_type must be NONE, FIXED, or PERCENTAGE")
+        if payload.overall_discount_value is None:
+            if new_ov_type == "NONE":
+                new_ov_val = Decimal("0.00")
+            else:
+                raise HTTPException(status_code=400, detail="overall_discount_value is required")
+        else:
+            new_ov_val = round_money(Decimal(str(payload.overall_discount_value)))
+    elif payload.overall_discount is not None:
+        raw_ov = round_money(Decimal(str(payload.overall_discount)))
+        if raw_ov < Decimal("0.00"):
+            raise HTTPException(status_code=400, detail="overall_discount cannot be negative")
+        new_ov_type = "FIXED" if raw_ov > Decimal("0.00") else "NONE"
+        new_ov_val = raw_ov if raw_ov > Decimal("0.00") else Decimal("0.00")
+    else:
+        new_ov_type = (admission.overall_discount_type or "NONE").upper()
+        new_ov_val = round_money(admission.overall_discount_value or Decimal("0.00"))
+
+    if new_ov_val < Decimal("0.00"):
+        raise HTTPException(status_code=400, detail="Overall discount cannot be negative")
+    if new_ov_type == "NONE":
+        new_ov_val = Decimal("0.00")
+    elif new_ov_type == "FIXED":
+        if new_ov_val > subtotal:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Overall discount (₹{new_ov_val}) cannot exceed invoice subtotal (₹{subtotal})"
+            )
+    elif new_ov_type == "PERCENTAGE":
+        if new_ov_val > Decimal("100.00"):
+            raise HTTPException(
+                status_code=400,
+                detail="Overall percentage discount must be between 0 and 100"
+            )
+
+    # Snapshot old values for audit logging
+    old_overall_discount_type = admission.overall_discount_type or "NONE"
+    old_overall_discount_value = admission.overall_discount_value or Decimal("0.00")
     old_overall_discount = admission.overall_discount_amount or Decimal("0.00")
+    old_individual_discount_total = admission.individual_discount_total or Decimal("0.00")
     old_total_discount = admission.total_discount or Decimal("0.00")
     old_total_payable = admission.total_payable or Decimal("0.00")
     old_balance_due = admission.balance_due or Decimal("0.00")
     old_payment_status = admission.payment_status
+    old_items_state = [
+        {
+            "item_id": str(itm.id),
+            "item_name": itm.item_name_snapshot,
+            "discount_type": itm.discount_type or "NONE",
+            "discount_value": float(itm.discount_value or Decimal("0.00")),
+            "discount_amount": float(itm.discount_amount or Decimal("0.00")),
+            "overall_discount_share": float(itm.overall_discount_share or Decimal("0.00")),
+            "net_price": float(itm.net_price or Decimal("0.00")),
+            "balance_due": float(itm.balance_due or Decimal("0.00")),
+        }
+        for itm in items_list
+    ]
 
-    admission.overall_discount_amount = new_overall_discount
-    if new_overall_discount > Decimal("0.00"):
-        admission.overall_discount_type = "FIXED"
-        admission.overall_discount_value = new_overall_discount
+    # Reuse the creation flow's financial calculation for per-item discounts & overall discount distribution
+    if items_list:
+        calc_items_input = []
+        for itm in items_list:
+            upd = item_updates_map.get(itm.id)
+            d_type = upd["discount_type"] if upd else (itm.discount_type or "NONE")
+            d_val = upd["discount_value"] if upd else round_money(itm.discount_value or Decimal("0.00"))
+            calc_items_input.append({
+                "item_obj": itm,
+                "price": itm.original_price or Decimal("0.00"),
+                "discount_type": d_type,
+                "discount_value": d_val,
+            })
+
+        calc = calculate_admission_financials(
+            items=calc_items_input,
+            overall_discount_type=new_ov_type,
+            overall_discount_value=new_ov_val,
+            gst_enabled=False,
+            gst_rate=Decimal("0.00"),
+        )
+
+        for c_itm in calc["items"]:
+            itm = c_itm["item_obj"]
+            itm.discount_type = c_itm["discount_type"]
+            itm.discount_value = round_money(Decimal(str(c_itm["discount_value"]))) if c_itm["discount_type"] != "NONE" else Decimal("0.00")
+            itm.discount_amount = c_itm["individual_discount"]
+            itm.overall_discount_share = c_itm["overall_discount_share"]
+            itm.net_price = c_itm["net_price"]
+
+        subtotal = calc["subtotal"]
+        admission.subtotal = subtotal
+        admission.individual_discount_total = calc["individual_discount_total"]
+        admission.overall_discount_type = new_ov_type
+        admission.overall_discount_value = new_ov_val if new_ov_type != "NONE" else Decimal("0.00")
+        admission.overall_discount_amount = calc["overall_discount_amount"]
+        admission.total_discount = calc["total_discount"]
     else:
-        admission.overall_discount_type = "NONE"
-        admission.overall_discount_value = Decimal("0.00")
+        if new_ov_type == "PERCENTAGE":
+            ov_amt = round_money(subtotal * (new_ov_val / Decimal("100.00")))
+        elif new_ov_type == "FIXED":
+            ov_amt = round_money(min(new_ov_val, subtotal))
+        else:
+            ov_amt = Decimal("0.00")
+        admission.individual_discount_total = Decimal("0.00")
+        admission.overall_discount_type = new_ov_type
+        admission.overall_discount_value = new_ov_val if new_ov_type != "NONE" else Decimal("0.00")
+        admission.overall_discount_amount = ov_amt
+        admission.total_discount = ov_amt
 
-    ind_disc = admission.individual_discount_total or Decimal("0.00")
-    admission.total_discount = ind_disc + new_overall_discount
+    new_overall_discount = admission.overall_discount_amount or Decimal("0.00")
 
     charges = max(Decimal("0.00"), subtotal - admission.total_discount)
     admission.taxable_base = charges
@@ -1349,9 +1494,7 @@ async def update_admission_discount(
         else:
             admission.payment_status = "UNPAID"
 
-    # Keep stored per-item balance_due values in sync with admission.balance_due
-    # without touching per-item discount_amount or overall_discount_share.
-    items_list = list(admission.items or [])
+    # Recompute stored per-item balance_due values in sync with updated net_price and admission.balance_due
     if items_list:
         if is_void or admission.balance_due <= Decimal("0.00"):
             for itm in items_list:
@@ -1370,8 +1513,7 @@ async def update_admission_discount(
             weights = [
                 max(
                     Decimal("0.00"),
-                    (itm.original_price or Decimal("0.00"))
-                    - (itm.discount_amount or Decimal("0.00"))
+                    (itm.net_price or Decimal("0.00"))
                     - (itm.amount_collected or Decimal("0.00"))
                     - (itm.written_off_amount or Decimal("0.00")),
                 )
@@ -1380,7 +1522,7 @@ async def update_admission_discount(
             total_weight = sum(weights, Decimal("0.00"))
             if total_weight <= Decimal("0.00"):
                 weights = [
-                    max(Decimal("0.00"), (itm.original_price or Decimal("0.00")) - (itm.discount_amount or Decimal("0.00")))
+                    max(Decimal("0.00"), (itm.net_price or Decimal("0.00")))
                     for itm in target_items
                 ]
                 total_weight = sum(weights, Decimal("0.00"))
@@ -1397,6 +1539,60 @@ async def update_admission_discount(
                     itm.balance_due = share_due
                     allocated += share_due
 
+    changed_items = []
+    for itm, old_st in zip(items_list, old_items_state):
+        new_type = itm.discount_type or "NONE"
+        new_val = float(itm.discount_value or Decimal("0.00"))
+        new_amt = float(itm.discount_amount or Decimal("0.00"))
+        if (
+            old_st["discount_type"] != new_type
+            or old_st["discount_value"] != new_val
+            or old_st["discount_amount"] != new_amt
+        ):
+            changed_items.append({
+                "item_id": str(itm.id),
+                "item_name": itm.item_name_snapshot,
+                "old": {
+                    "discount_type": old_st["discount_type"],
+                    "discount_value": old_st["discount_value"],
+                    "discount_amount": old_st["discount_amount"],
+                },
+                "new": {
+                    "discount_type": new_type,
+                    "discount_value": new_val,
+                    "discount_amount": new_amt,
+                },
+            })
+
+    changes_dict = {}
+    if (
+        old_overall_discount_type != admission.overall_discount_type
+        or float(old_overall_discount_value) != float(admission.overall_discount_value)
+        or float(old_overall_discount) != float(new_overall_discount)
+    ):
+        changes_dict["overall_discount"] = {
+            "old": {
+                "type": old_overall_discount_type,
+                "value": float(old_overall_discount_value),
+                "amount": float(old_overall_discount),
+            },
+            "new": {
+                "type": admission.overall_discount_type,
+                "value": float(admission.overall_discount_value),
+                "amount": float(new_overall_discount),
+            },
+        }
+    if changed_items:
+        changes_dict["items"] = changed_items
+    changes_dict["total_payable"] = {
+        "old": float(old_total_payable),
+        "new": float(admission.total_payable),
+    }
+    changes_dict["balance_due"] = {
+        "old": float(old_balance_due),
+        "new": float(admission.balance_due),
+    }
+
     audit = AuditLog(
         user_id=current_user.id,
         action="ADMISSION_DISCOUNT_EDITED",
@@ -1411,8 +1607,14 @@ async def update_admission_discount(
             "edited_by_id": str(current_user.id),
             "edited_at": datetime.now(timezone.utc).isoformat(),
             "edit_reason": clean_reason,
+            "old_overall_discount_type": old_overall_discount_type,
+            "new_overall_discount_type": admission.overall_discount_type,
+            "old_overall_discount_value": float(old_overall_discount_value),
+            "new_overall_discount_value": float(admission.overall_discount_value),
             "old_overall_discount": float(old_overall_discount),
             "new_overall_discount": float(new_overall_discount),
+            "old_individual_discount_total": float(old_individual_discount_total),
+            "new_individual_discount_total": float(admission.individual_discount_total),
             "old_total_discount": float(old_total_discount),
             "new_total_discount": float(admission.total_discount),
             "old_total_payable": float(old_total_payable),
@@ -1421,20 +1623,8 @@ async def update_admission_discount(
             "new_balance_due": float(admission.balance_due),
             "old_payment_status": old_payment_status,
             "new_payment_status": admission.payment_status,
-            "changes": {
-                "overall_discount_amount": {
-                    "old": float(old_overall_discount),
-                    "new": float(new_overall_discount),
-                },
-                "total_payable": {
-                    "old": float(old_total_payable),
-                    "new": float(admission.total_payable),
-                },
-                "balance_due": {
-                    "old": float(old_balance_due),
-                    "new": float(admission.balance_due),
-                },
-            },
+            "changed_items": changed_items,
+            "changes": changes_dict,
         }),
     )
     db.add(audit)
