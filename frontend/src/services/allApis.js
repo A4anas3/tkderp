@@ -454,6 +454,10 @@ export const expenseApi = {
     const res = await api.post(`/expenses/salaries/${recordId}/pay`, data);
     return res.data;
   },
+  updateSalary: async (recordId, data) => {
+    const res = await api.patch(`/expenses/salaries/${recordId}`, data);
+    return res.data;
+  },
   getSalarySlip: async (recordId) => {
     const res = await api.get(`/expenses/salaries/${recordId}/slip`);
     return res.data;

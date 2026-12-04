@@ -171,6 +171,20 @@ export default function ExpensesPage() {
     payment_date: new Date().toISOString().split('T')[0],
     notes: '',
   });
+  const [editSalModalOpen, setEditSalModalOpen] = useState(false);
+  const [editingSalary, setEditingSalary] = useState(null);
+  const [editSalError, setEditSalError] = useState('');
+  const [editSalForm, setEditSalForm] = useState({
+    salary_amount: '',
+    paid_amount: '',
+    due_date: '',
+    payment_date: '',
+    payment_mode: '',
+    month_year: '',
+    notes: '',
+    base_salary: '',
+    edit_reason: '',
+  });
 
   const [submitting, setSubmitting] = useState(false);
   const [salarySlipToShow, setSalarySlipToShow] = useState(null);
@@ -830,6 +844,137 @@ export default function ExpensesPage() {
     }
   };
 
+  // Edit Salary Entry
+  const handleOpenEditSalary = (record) => {
+    setEditingSalary(record);
+    setEditSalForm({
+      salary_amount: record.salary_amount != null ? String(record.salary_amount) : '',
+      paid_amount: record.paid_amount != null ? String(record.paid_amount) : '0.00',
+      due_date: record.due_date || '',
+      payment_date: record.payment_date || '',
+      payment_mode: record.payment_mode || '',
+      month_year: record.month_year || '',
+      notes: record.notes || '',
+      base_salary: record.base_salary != null ? String(record.base_salary) : '',
+      edit_reason: '',
+    });
+    setEditSalError('');
+    setEditSalModalOpen(true);
+  };
+
+  const handleCloseEditSalary = () => {
+    setEditSalModalOpen(false);
+    setEditingSalary(null);
+    setEditSalError('');
+  };
+
+  const handleUpdateSalary = async (e) => {
+    e.preventDefault();
+    if (!editingSalary) return;
+
+    const cleanMonth = editSalForm.month_year.trim();
+    if (!/^\d{4}-\d{2}$/.test(cleanMonth)) {
+      const msg = 'Month must be in YYYY-MM format (e.g. 2026-12)';
+      setEditSalError(msg);
+      error(msg);
+      return;
+    }
+    const monthPart = parseInt(cleanMonth.split('-')[1], 10);
+    if (monthPart < 1 || monthPart > 12) {
+      const msg = 'Month must be between 01 and 12';
+      setEditSalError(msg);
+      error(msg);
+      return;
+    }
+
+    const parsedPayable = parseFloat(editSalForm.salary_amount);
+    if (editSalForm.salary_amount === '' || isNaN(parsedPayable) || parsedPayable < 0) {
+      const msg = 'Payable salary amount must be 0 or greater';
+      setEditSalError(msg);
+      error(msg);
+      return;
+    }
+
+    const parsedPaid = parseFloat(editSalForm.paid_amount);
+    if (editSalForm.paid_amount === '' || isNaN(parsedPaid) || parsedPaid < 0) {
+      const msg = 'Paid amount must be 0 or greater';
+      setEditSalError(msg);
+      error(msg);
+      return;
+    }
+
+    if (parsedPaid > parsedPayable) {
+      const msg = 'Paid amount cannot exceed payable salary';
+      setEditSalError(msg);
+      error(msg);
+      return;
+    }
+
+    let parsedBase = null;
+    if (editSalForm.base_salary !== '' && editSalForm.base_salary !== null) {
+      parsedBase = parseFloat(editSalForm.base_salary);
+      if (isNaN(parsedBase) || parsedBase < 0) {
+        const msg = 'Base salary must be 0 or greater';
+        setEditSalError(msg);
+        error(msg);
+        return;
+      }
+    }
+
+    if (!editSalForm.due_date) {
+      const msg = 'Due date is required';
+      setEditSalError(msg);
+      error(msg);
+      return;
+    }
+
+    if (parsedPaid > 0 && !editSalForm.payment_mode && editingSalary.payment_mode) {
+      const msg = 'Please select a payment mode when paid amount is greater than 0';
+      setEditSalError(msg);
+      error(msg);
+      return;
+    }
+
+    if (!editSalForm.edit_reason.trim()) {
+      const msg = 'Reason for editing is required';
+      setEditSalError(msg);
+      error(msg);
+      return;
+    }
+
+    const payload = {
+      salary_amount: parsedPayable,
+      paid_amount: parsedPaid,
+      due_date: editSalForm.due_date,
+      payment_date: editSalForm.payment_date || null,
+      month_year: cleanMonth,
+      notes: editSalForm.notes.trim() || null,
+      base_salary: parsedBase,
+      edit_reason: editSalForm.edit_reason.trim(),
+    };
+    if (editSalForm.payment_mode) {
+      payload.payment_mode = editSalForm.payment_mode;
+    } else if (editingSalary.payment_mode) {
+      payload.payment_mode = null;
+    }
+
+    setEditSalError('');
+    setSubmitting(true);
+    try {
+      await expenseApi.updateSalary(editingSalary.id, payload);
+      success('Salary record updated successfully');
+      handleCloseEditSalary();
+      await loadSalaries();
+      loadSalaryFilterOptions();
+    } catch (err) {
+      const msg = err.message || 'Failed to update salary record';
+      setEditSalError(msg);
+      error(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const expenseColumns = [
     {
       header: 'Title / Description',
@@ -1004,7 +1149,7 @@ export default function ExpensesPage() {
     },
     {
       header: 'Actions',
-      className: 'text-right w-40 whitespace-nowrap',
+      className: 'text-right w-48 whitespace-nowrap',
       render: (s) => (
         <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
           <Button
@@ -1016,6 +1161,17 @@ export default function ExpensesPage() {
           >
             Slip
           </Button>
+          {canEditExpense && (
+            <Button
+              size="xs"
+              variant="amber"
+              icon={Edit2}
+              onClick={() => handleOpenEditSalary(s)}
+              title="Edit Salary Entry"
+            >
+              Edit
+            </Button>
+          )}
           {s.status !== 'PAID' ? (
             <Button size="xs" variant="success-soft" onClick={() => handleOpenPaySalary(s)}>
               Pay Salary
@@ -2323,6 +2479,174 @@ export default function ExpensesPage() {
             </Button>
             <Button type="submit" variant="success" loading={submitting}>
               Confirm Salary Payout
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Salary Modal */}
+      <Modal
+        isOpen={editSalModalOpen}
+        onClose={handleCloseEditSalary}
+        title="Edit Salary Entry"
+        subtitle={`Update payroll for ${editingSalary?.employee_name_snapshot || ''} — all changes are recorded in the audit log`}
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleUpdateSalary} noValidate className="space-y-3">
+          {editSalError && (
+            <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+              <span>{editSalError}</span>
+            </div>
+          )}
+
+          {editingSalary && (
+            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <span className="font-bold text-black">{editingSalary.employee_name_snapshot}</span>
+                <span className="text-slate-500 ml-2">({editingSalary.employee_type})</span>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Person &amp; attendance counts stay unchanged
+              </span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Salary Month (YYYY-MM)"
+              value={editSalForm.month_year}
+              onChange={(e) => {
+                setEditSalForm({ ...editSalForm, month_year: e.target.value });
+                if (editSalError) setEditSalError('');
+              }}
+              placeholder="e.g. 2026-12"
+              required
+            />
+
+            <Input
+              label="Base Monthly Salary (₹)"
+              type="number"
+              step="0.01"
+              min="0"
+              value={editSalForm.base_salary}
+              onChange={(e) => {
+                setEditSalForm({ ...editSalForm, base_salary: e.target.value });
+                if (editSalError) setEditSalError('');
+              }}
+              placeholder="Optional (e.g. 25000.00)"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Payable Salary (₹)"
+              type="number"
+              step="0.01"
+              min="0"
+              value={editSalForm.salary_amount}
+              onChange={(e) => {
+                setEditSalForm({ ...editSalForm, salary_amount: e.target.value });
+                if (editSalError) setEditSalError('');
+              }}
+              placeholder="e.g. 25000.00"
+              required
+            />
+
+            <Input
+              label="Paid Amount (₹)"
+              type="number"
+              step="0.01"
+              min="0"
+              value={editSalForm.paid_amount}
+              onChange={(e) => {
+                setEditSalForm({ ...editSalForm, paid_amount: e.target.value });
+                if (editSalError) setEditSalError('');
+              }}
+              placeholder="e.g. 25000.00"
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Due Date"
+              type="date"
+              value={editSalForm.due_date}
+              onChange={(e) => {
+                setEditSalForm({ ...editSalForm, due_date: e.target.value });
+                if (editSalError) setEditSalError('');
+              }}
+              required
+            />
+
+            <Input
+              label="Payment Date"
+              type="date"
+              value={editSalForm.payment_date}
+              onChange={(e) => {
+                setEditSalForm({ ...editSalForm, payment_date: e.target.value });
+                if (editSalError) setEditSalError('');
+              }}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select
+              label="Payment Mode"
+              placeholder="Not Set"
+              value={editSalForm.payment_mode}
+              onChange={(e) => {
+                setEditSalForm({ ...editSalForm, payment_mode: e.target.value });
+                if (editSalError) setEditSalError('');
+              }}
+              options={[
+                { value: 'CASH', label: 'Cash' },
+                { value: 'UPI', label: 'UPI' },
+                { value: 'BANK_TRANSFER', label: 'Bank Transfer' },
+                { value: 'CARD', label: 'Card' },
+                { value: 'OTHER', label: 'Other' },
+              ]}
+            />
+
+            <Input
+              label="Internal Notes (Optional)"
+              value={editSalForm.notes}
+              onChange={(e) => {
+                setEditSalForm({ ...editSalForm, notes: e.target.value });
+                if (editSalError) setEditSalError('');
+              }}
+              placeholder="e.g. Corrected payout amount"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-black mb-1">
+              Reason for Editing <span className="text-rose-600">*</span>
+            </label>
+            <textarea
+              value={editSalForm.edit_reason}
+              onChange={(e) => {
+                setEditSalForm({ ...editSalForm, edit_reason: e.target.value });
+                if (editSalError) setEditSalError('');
+              }}
+              placeholder="e.g. Corrected payable/paid salary amount after reviewing payout"
+              rows={2}
+              className="w-full rounded border border-slate-300 px-3 py-1.5 text-xs text-black bg-white focus:outline-none focus:border-odoo-600 focus:ring-1 focus:ring-odoo-600"
+              required
+              autoFocus
+            />
+            <span className="text-[10px] text-slate-500 block mt-0.5">
+              This reason will be logged permanently in the system audit trail.
+            </span>
+          </div>
+
+          <div className="pt-2 flex justify-end gap-2 border-t border-slate-100">
+            <Button variant="secondary" onClick={handleCloseEditSalary} disabled={submitting}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={submitting} icon={Edit2}>
+              Save Changes
             </Button>
           </div>
         </form>

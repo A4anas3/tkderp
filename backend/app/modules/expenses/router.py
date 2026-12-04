@@ -1,4 +1,5 @@
 import uuid
+import re
 import json
 import calendar
 import logging
@@ -24,7 +25,7 @@ from app.database.models import ExpenseCategory, Expense, SalaryRecord, User, Au
 from app.modules.expenses.schemas import (
     ExpenseCategoryCreate, ExpenseCategoryResponse,
     ExpenseCreate, ExpenseUpdate, ExpenseResponse, ExpensePageResponse,
-    SalaryRecordCreate, SalaryRecordResponse, SalaryPageResponse, PaySalaryRequest,
+    SalaryRecordCreate, SalaryRecordUpdate, SalaryRecordResponse, SalaryPageResponse, PaySalaryRequest,
     SalaryFilterStaffOption, SalaryFilterOptionsResponse, SalarySlipResponse,
     resolve_paid_leave_split,
 )
@@ -782,6 +783,196 @@ async def pay_salary(
         tid = t_res.scalar_one_or_none()
     if tid:
         abs_count, att_paid_leave_count, leave_count = await _get_teacher_attendance_counts(db, tid, record.month_year)
+
+    return _build_salary_record_response(
+        record, record.employee_id, abs_count, att_paid_leave_count, leave_count
+    )
+
+
+@router.patch("/salaries/{record_id}", response_model=SalaryRecordResponse)
+async def update_salary_record(
+    record_id: uuid.UUID,
+    payload: SalaryRecordUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cashier_or_admin),
+):
+    """Full edit of an existing salary/payroll entry with mandatory audit reason."""
+    if not payload.edit_reason or not payload.edit_reason.strip():
+        raise HTTPException(status_code=400, detail="edit_reason is required")
+    clean_reason = payload.edit_reason.strip()
+
+    res = await db.execute(select(SalaryRecord).where(SalaryRecord.id == record_id))
+    record = res.scalar_one_or_none()
+    if not record:
+        raise HTTPException(status_code=404, detail="Salary record not found")
+
+    provided = payload.model_fields_set
+    changes: dict[str, dict] = {}
+
+    def _q(val: Decimal) -> Decimal:
+        return Decimal(str(val)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    target_salary = _q(record.salary_amount)
+    if "salary_amount" in provided:
+        if payload.salary_amount is None or payload.salary_amount < Decimal("0"):
+            raise HTTPException(
+                status_code=400,
+                detail="salary_amount must be greater than or equal to 0",
+            )
+        target_salary = _q(payload.salary_amount)
+
+    target_paid = _q(record.paid_amount)
+    if "paid_amount" in provided:
+        if payload.paid_amount is None or payload.paid_amount < Decimal("0"):
+            raise HTTPException(
+                status_code=400,
+                detail="paid_amount must be greater than or equal to 0",
+            )
+        target_paid = _q(payload.paid_amount)
+
+    if target_paid > target_salary:
+        raise HTTPException(
+            status_code=400,
+            detail="paid_amount cannot exceed salary_amount",
+        )
+
+    old_salary = _q(record.salary_amount)
+    if target_salary != old_salary:
+        changes["salary_amount"] = {"old": float(old_salary), "new": float(target_salary)}
+        record.salary_amount = target_salary
+
+    old_paid = _q(record.paid_amount)
+    if target_paid != old_paid:
+        changes["paid_amount"] = {"old": float(old_paid), "new": float(target_paid)}
+        record.paid_amount = target_paid
+
+    if "base_salary" in provided:
+        old_base = _q(record.base_salary) if record.base_salary is not None else None
+        if payload.base_salary is None:
+            if old_base is not None:
+                changes["base_salary"] = {"old": float(old_base), "new": None}
+                record.base_salary = None
+        else:
+            if payload.base_salary < Decimal("0"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="base_salary must be greater than or equal to 0",
+                )
+            new_base = _q(payload.base_salary)
+            if new_base != old_base:
+                changes["base_salary"] = {
+                    "old": float(old_base) if old_base is not None else None,
+                    "new": float(new_base),
+                }
+                record.base_salary = new_base
+
+    if "due_date" in provided:
+        if payload.due_date is None:
+            raise HTTPException(status_code=400, detail="due_date cannot be null")
+        if payload.due_date != record.due_date:
+            changes["due_date"] = {
+                "old": str(record.due_date),
+                "new": str(payload.due_date),
+            }
+            record.due_date = payload.due_date
+
+    if "payment_date" in provided:
+        if payload.payment_date != record.payment_date:
+            changes["payment_date"] = {
+                "old": str(record.payment_date) if record.payment_date else None,
+                "new": str(payload.payment_date) if payload.payment_date else None,
+            }
+            record.payment_date = payload.payment_date
+
+    if "payment_mode" in provided:
+        if payload.payment_mode is None:
+            if record.payment_mode is not None:
+                if target_paid > Decimal("0.00"):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="payment_mode cannot be null when paid_amount is greater than 0",
+                    )
+                changes["payment_mode"] = {"old": record.payment_mode, "new": None}
+                record.payment_mode = None
+        else:
+            clean_mode = payload.payment_mode.strip().upper()
+            if clean_mode not in VALID_EXPENSE_PAYMENT_MODES:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Invalid payment_mode. Must be one of CASH, UPI, BANK_TRANSFER, CARD, OTHER",
+                )
+            if clean_mode != record.payment_mode:
+                changes["payment_mode"] = {"old": record.payment_mode, "new": clean_mode}
+                record.payment_mode = clean_mode
+
+    if "month_year" in provided:
+        if payload.month_year is None:
+            raise HTTPException(status_code=400, detail="month_year cannot be null")
+        clean_month = payload.month_year.strip()
+        if not re.fullmatch(r"\d{4}-\d{2}", clean_month):
+            raise HTTPException(status_code=400, detail="month_year must match YYYY-MM format")
+        month_num = int(clean_month.split("-")[1])
+        if month_num < 1 or month_num > 12:
+            raise HTTPException(status_code=400, detail="month_year month must be between 01 and 12")
+        if clean_month != record.month_year:
+            changes["month_year"] = {"old": record.month_year, "new": clean_month}
+            record.month_year = clean_month
+
+    if "notes" in provided:
+        clean_notes = payload.notes.strip() if isinstance(payload.notes, str) else None
+        if clean_notes == "":
+            clean_notes = None
+        if clean_notes != record.notes:
+            changes["notes"] = {"old": record.notes, "new": clean_notes}
+            record.notes = clean_notes
+
+    if target_paid >= target_salary:
+        new_status = "PAID"
+    elif target_paid > Decimal("0.00"):
+        new_status = "PARTIALLY_PAID"
+    else:
+        new_status = "PENDING"
+
+    if new_status != record.status:
+        changes["status"] = {"old": record.status, "new": new_status}
+        record.status = new_status
+
+    audit = AuditLog(
+        user_id=current_user.id,
+        action="SALARY_EDITED",
+        entity_type="SALARY_RECORD",
+        entity_id=record.id,
+        details=json.dumps({
+            "record_id": str(record.id),
+            "employee_id": str(record.employee_id) if record.employee_id else None,
+            "employee_name": record.employee_name_snapshot,
+            "employee_type": record.employee_type,
+            "month_year": record.month_year,
+            "edited_by": current_user.full_name or current_user.email,
+            "edited_by_id": str(current_user.id),
+            "edited_at": datetime.now(timezone.utc).isoformat(),
+            "edit_reason": clean_reason,
+            "changes": changes,
+        }),
+    )
+    db.add(audit)
+    await db.commit()
+    await db.refresh(record)
+    await invalidate_expense_and_salary_cache()
+
+    abs_count = None
+    att_paid_leave_count = None
+    leave_count = None
+    tid = record.employee_id
+    if not tid and record.employee_type == "TEACHER":
+        t_res = await db.execute(
+            select(Teacher.id).where(Teacher.name.ilike(record.employee_name_snapshot.strip()))
+        )
+        tid = t_res.scalar_one_or_none()
+    if tid:
+        abs_count, att_paid_leave_count, leave_count = await _get_teacher_attendance_counts(
+            db, tid, record.month_year
+        )
 
     return _build_salary_record_response(
         record, record.employee_id, abs_count, att_paid_leave_count, leave_count

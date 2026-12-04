@@ -66,6 +66,17 @@ class SalaryRecordBase(BaseModel):
 class SalaryRecordCreate(SalaryRecordBase):
     pass
 
+class SalaryRecordUpdate(BaseModel):
+    salary_amount: Optional[Decimal] = None
+    paid_amount: Optional[Decimal] = None
+    due_date: Optional[date] = None
+    payment_date: Optional[date] = None
+    payment_mode: Optional[str] = None
+    month_year: Optional[str] = None
+    notes: Optional[str] = None
+    base_salary: Optional[Decimal] = None
+    edit_reason: Optional[str] = None
+
 class PaySalaryRequest(BaseModel):
     paid_amount: Decimal = Field(..., gt=0)
     payment_mode: str = Field(default="BANK_TRANSFER", pattern="^(CASH|UPI|BANK_TRANSFER|CARD|OTHER)$")
@@ -75,6 +86,7 @@ class PaySalaryRequest(BaseModel):
 
 class SalaryRecordResponse(SalaryRecordBase):
     id: uuid.UUID
+    salary_amount: Decimal = Field(..., ge=0)
     paid_amount: Decimal
     status: str
     payment_date: Optional[date] = None
