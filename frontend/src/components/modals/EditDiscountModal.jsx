@@ -705,7 +705,18 @@ export default function EditDiscountModal({
       subtitle={`${admission.purchase_transaction_id || admission.admission_number} • ${admission.student_name_snapshot || 'Student'}`}
       maxWidth="max-w-2xl"
     >
-      <form onSubmit={handleSubmit} noValidate className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4 edit-invoice-modal">
+        <style>{`
+          .edit-invoice-modal input[type='number']::-webkit-outer-spin-button,
+          .edit-invoice-modal input[type='number']::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+          }
+          .edit-invoice-modal input[type='number'] {
+            -moz-appearance: textfield;
+            appearance: textfield;
+          }
+        `}</style>
         {/* Compact Invoice Context Bar */}
         <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
