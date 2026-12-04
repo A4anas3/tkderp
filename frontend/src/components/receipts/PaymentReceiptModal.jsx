@@ -16,6 +16,7 @@ import {
   getPaymentModeLabel,
   isSplitPayment,
 } from '../../utils/paymentModeUtils';
+import { netReceiptAllocations } from '../../utils/receiptUtils';
 
 const formatCurrency = (amount) => {
   const num = Number(amount);
@@ -153,6 +154,7 @@ export default function PaymentReceiptModal({ isOpen, onClose, receipt, payment 
   const paymentNumber = data.payment_number || '—';
   const paymentDateFormatted = formatDate(data.payment_date, true);
   const feeCoverage = formatFeePeriod(data.valid_from, data.valid_to, data.fee_period);
+  const nettedAllocations = netReceiptAllocations(data.allocations);
 
   const totalCourseFee = Number(data.total_admission_payable || data.amount || 0);
   const calculatedGstAmount = includeGst
@@ -306,7 +308,7 @@ export default function PaymentReceiptModal({ isOpen, onClose, receipt, payment 
         </div>
 
         {/* Allocations Table if available */}
-        {data.allocations && data.allocations.length > 0 && (
+        {nettedAllocations.length > 0 && (
           <div className="space-y-1">
             <span className="text-[10px] font-black text-black uppercase tracking-wider block">
               Enrolled Subject / Course Module Allocations
@@ -321,7 +323,7 @@ export default function PaymentReceiptModal({ isOpen, onClose, receipt, payment 
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {data.allocations.map((a, i) => (
+                  {nettedAllocations.map((a, i) => (
                     <tr key={i} className="hover:bg-slate-50">
                       <td className="p-1.5 text-center font-mono border-r border-slate-200 text-slate-700">
                         {i + 1}

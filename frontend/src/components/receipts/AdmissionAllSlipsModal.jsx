@@ -24,6 +24,7 @@ import {
   buildWhatsAppLink,
   buildAdmissionReceiptWhatsAppMessage,
 } from '../../utils/whatsappHelpers';
+import { netReceiptAllocations } from '../../utils/receiptUtils';
 
 const formatCurrency = (amount) => {
   const num = Number(amount);
@@ -210,6 +211,7 @@ export default function AdmissionAllSlipsModal({
   const totalWaived = Number(data?.written_off_amount || admissionData?.written_off_amount || 0);
   const balanceDue = Number(data?.balance_due || 0);
   const feeCoverage = formatFeePeriod(data?.valid_from, data?.valid_to);
+  const nettedAllocations = netReceiptAllocations(data?.allocations);
 
   const studentMobile =
     data?.student_mobile ||
@@ -448,7 +450,7 @@ export default function AdmissionAllSlipsModal({
                 </div>
 
                 {/* Allocations Table if available */}
-                {data?.allocations && data.allocations.length > 0 && (
+                {nettedAllocations.length > 0 && (
                   <div className="space-y-1">
                     <span className="text-[10px] font-black text-black uppercase tracking-wider block">
                       Enrolled Subject / Course Module Allocations
@@ -463,7 +465,7 @@ export default function AdmissionAllSlipsModal({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200">
-                          {data.allocations.map((a, i) => (
+                          {nettedAllocations.map((a, i) => (
                             <tr key={i} className="hover:bg-slate-50">
                               <td className="p-1.5 text-center font-mono border-r border-slate-200 text-slate-700">
                                 {i + 1}
