@@ -6,7 +6,6 @@ import {
   Printer,
   ReceiptIndianRupee,
   Search,
-  Edit2,
   RotateCcw,
   AlertTriangle,
   History,
@@ -214,17 +213,6 @@ export default function PaymentsPage() {
           >
             Slip
           </Button>
-
-          {isAdmin && (
-            <Button
-              size="xs"
-              variant="amber"
-              icon={Edit2}
-              onClick={() => handleOpenEditPayment(p)}
-            >
-              Edit
-            </Button>
-          )}
         </div>
       ),
     },
