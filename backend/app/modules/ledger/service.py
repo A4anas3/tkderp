@@ -163,6 +163,9 @@ async def recompute_admission_totals(admission: Admission, db: AsyncSession) -> 
         admission.payment_status = "VOID"
     else:
         admission.balance_due = max(Decimal("0.00"), admission.total_payable - total_collected - total_written_off)
+        if admission.balance_due <= Decimal("0.00"):
+            for itm in items:
+                itm.balance_due = Decimal("0.00")
         if ref_count > 0:
             if admission.amount_paid <= Decimal("0.00"):
                 admission.payment_status = "REFUNDED"

@@ -348,6 +348,10 @@ export const admissionApi = {
     const res = await api.patch(`/admissions/${id}/gst`, data);
     return res.data;
   },
+  updateDiscount: async (id, data) => {
+    const res = await api.patch(`/admissions/${id}/discount`, data);
+    return res.data;
+  },
   discontinue: async (id, data) => {
     const res = await api.post(`/admissions/${id}/discontinue`, data);
     return res.data;

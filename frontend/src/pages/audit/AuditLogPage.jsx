@@ -51,6 +51,8 @@ export function getActionMeta(action) {
       return { label: 'Student Restored', variant: 'teal', icon: RotateCcw };
     case 'ADMISSION_CREATED':
       return { label: 'Course Purchase / Admission', variant: 'primary', icon: CreditCard };
+    case 'ADMISSION_DISCOUNT_EDITED':
+      return { label: 'Invoice Discount Edited', variant: 'warning', icon: Edit2 };
     case 'PAYMENT_RECORDED':
       return { label: 'Fee Payment Collected', variant: 'success', icon: ReceiptIndianRupee };
     case 'PAYMENT_EDITED':
@@ -161,6 +163,31 @@ export function AuditDetailsSummary({ audit }) {
             {reasonText && parsed.marked_by && <span className="mx-1">•</span>}
             {parsed.marked_by && <span>By {parsed.marked_by}</span>}
           </div>
+        )}
+      </div>
+    );
+  }
+
+  if (audit.action === 'ADMISSION_DISCOUNT_EDITED') {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {parsed.admission_number && (
+          <span className="font-mono text-[10px] text-black bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 font-bold">
+            {parsed.admission_number}
+          </span>
+        )}
+        <span className="font-semibold text-amber-900">
+          Discount: ₹{Number(parsed.old_overall_discount ?? 0).toLocaleString('en-IN')} → ₹{Number(parsed.new_overall_discount ?? 0).toLocaleString('en-IN')}
+        </span>
+        {parsed.new_total_payable !== undefined && (
+          <span className="text-slate-700 text-[11px]">
+            (Payable: ₹{Number(parsed.new_total_payable).toLocaleString('en-IN')}, Due: ₹{Number(parsed.new_balance_due ?? 0).toLocaleString('en-IN')})
+          </span>
+        )}
+        {parsed.edit_reason && (
+          <span className="text-slate-600 italic truncate max-w-xs">
+            "{parsed.edit_reason}"
+          </span>
         )}
       </div>
     );

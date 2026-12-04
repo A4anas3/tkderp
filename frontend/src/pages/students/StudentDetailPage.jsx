@@ -65,6 +65,7 @@ import RevokeStudentModal from '../../components/modals/RevokeStudentModal';
 import CancelPurchaseModal from '../../components/modals/CancelPurchaseModal';
 import EditStudentModal from '../../components/modals/EditStudentModal';
 import EditValidityModal from '../../components/modals/EditValidityModal';
+import EditDiscountModal from '../../components/modals/EditDiscountModal';
 import RenewSubjectModal from '../../components/modals/RenewSubjectModal';
 import WaiveDueModal from '../../components/modals/WaiveDueModal';
 import StudentIDCardModal from '../../components/modals/StudentIDCardModal';
@@ -276,6 +277,10 @@ export default function StudentDetailPage() {
   // All Slips Modal
   const [allSlipsModalOpen, setAllSlipsModalOpen] = useState(false);
   const [selectedAdmissionForSlips, setSelectedAdmissionForSlips] = useState(null);
+
+  // Edit Discount Modal
+  const [editDiscountModalOpen, setEditDiscountModalOpen] = useState(false);
+  const [selectedAdmissionForDiscount, setSelectedAdmissionForDiscount] = useState(null);
 
   const [sendingReminder, setSendingReminder] = useState(false);
 
@@ -2489,6 +2494,22 @@ export default function StudentDetailPage() {
                         All Slips ▾
                       </Button>
 
+                      {canManageAdmissions && !isPurchaseCancelled && (
+                        <Button
+                          size="xs"
+                          variant="edit"
+                          icon={Edit2}
+                          onClick={() => {
+                            setSelectedAdmissionForDiscount(adm);
+                            setEditDiscountModalOpen(true);
+                          }}
+                          className="flex-1 justify-center"
+                          title="Edit overall discount on this invoice"
+                        >
+                          Edit Discount
+                        </Button>
+                      )}
+
                       {Number(adm.balance_due) > 0 && !isPurchaseCancelled && !isRevoked && (
                         <Button
                           size="xs"
@@ -2757,6 +2778,22 @@ export default function StudentDetailPage() {
                             >
                               All Slips ▾
                             </Button>
+
+                            {/* Edit Discount (Cashier & Admin only) */}
+                            {canManageAdmissions && !isPurchaseCancelled && (
+                              <Button
+                                size="xs"
+                                variant="edit"
+                                icon={Edit2}
+                                onClick={() => {
+                                  setSelectedAdmissionForDiscount(adm);
+                                  setEditDiscountModalOpen(true);
+                                }}
+                                title="Edit overall discount on this invoice"
+                              >
+                                Edit Discount
+                              </Button>
+                            )}
 
                             {/* Collect Due Fee if pending */}
                             {Number(adm.balance_due) > 0 && !isPurchaseCancelled && !isRevoked && (
@@ -3403,6 +3440,7 @@ export default function StudentDetailPage() {
                 <option value="STUDENT_UPDATED">Profile Updated</option>
                 <option value="DEMO_CREATED">Demo Created</option>
                 <option value="ADMISSION_CREATED">Course Admission</option>
+                <option value="ADMISSION_DISCOUNT_EDITED">Discount Edited</option>
                 <option value="PAYMENT_RECORDED">Payment Collected</option>
                 <option value="PAYMENT_EDITED">Payment Edited</option>
                 <option value="REFUND_PROCESSED">Refund Issued</option>
@@ -3830,6 +3868,17 @@ export default function StudentDetailPage() {
         }}
         admission={selectedAdmissionForValidity}
         item={selectedItemForValidity}
+        onSuccess={() => fetchStudentData()}
+      />
+
+      {/* Edit Invoice Discount Modal */}
+      <EditDiscountModal
+        isOpen={editDiscountModalOpen}
+        onClose={() => {
+          setEditDiscountModalOpen(false);
+          setSelectedAdmissionForDiscount(null);
+        }}
+        admission={selectedAdmissionForDiscount}
         onSuccess={() => fetchStudentData()}
       />
 

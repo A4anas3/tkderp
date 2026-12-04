@@ -29,7 +29,8 @@ from app.modules.admissions.schemas import (
     AdmissionSlipsResponse, SlipItemResponse, AdmissionValidityUpdate,
     AdmissionItemValidityUpdate, SubjectRenewalRequest,
     ItemRenewalRequest, RenewalsDueItemResponse, ItemRenewalSpec, AdmissionWaiveDueRequest,
-    RenewalCalculateRequest, RenewalCalculateResponse, UpdateAdmissionGSTRequest
+    RenewalCalculateRequest, RenewalCalculateResponse, UpdateAdmissionGSTRequest,
+    UpdateAdmissionDiscountRequest
 )
 from app.common.calculations import (
     calculate_admission_financials, allocate_payment_proportionally, compute_rolling_cycle_end,
@@ -1252,6 +1253,213 @@ async def update_admission_gst(
         admission_id=admission_id_val,
     )
     return resp
+
+
+@router.patch("/{admission_id}/discount", response_model=AdmissionResponse)
+async def update_admission_discount(
+    admission_id: uuid.UUID,
+    payload: UpdateAdmissionDiscountRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cashier_or_admin)
+):
+    """
+    Edit the overall discount amount on an existing admission invoice.
+    Cashier + Admin only. Mandatory edit_reason, audit-logged.
+    Recomputes and persists total_discount, taxable_base, gst_amount, total_payable,
+    balance_due, payment_status, and keeps per-item balance_due in sync.
+    """
+    if not payload.edit_reason or not payload.edit_reason.strip():
+        raise HTTPException(status_code=400, detail="edit_reason is required")
+    clean_reason = payload.edit_reason.strip()
+
+    if payload.overall_discount is None:
+        raise HTTPException(status_code=400, detail="overall_discount is required")
+
+    new_overall_discount = round_money(Decimal(str(payload.overall_discount)))
+    if new_overall_discount < Decimal("0.00"):
+        raise HTTPException(status_code=400, detail="overall_discount cannot be negative")
+
+    stmt = (
+        select(Admission)
+        .options(
+            selectinload(Admission.items).selectinload(AdmissionItem.demo_item),
+            selectinload(Admission.student),
+            selectinload(Admission.payments),
+        )
+        .where(Admission.id == admission_id)
+        .with_for_update(of=Admission)
+    )
+    res = await db.execute(stmt)
+    admission = res.scalar_one_or_none()
+    if not admission:
+        raise HTTPException(status_code=404, detail="Admission invoice not found")
+
+    subtotal = admission.subtotal or Decimal("0.00")
+    if new_overall_discount > subtotal:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Overall discount (₹{new_overall_discount}) cannot exceed invoice subtotal (₹{subtotal})"
+        )
+
+    old_overall_discount = admission.overall_discount_amount or Decimal("0.00")
+    old_total_discount = admission.total_discount or Decimal("0.00")
+    old_total_payable = admission.total_payable or Decimal("0.00")
+    old_balance_due = admission.balance_due or Decimal("0.00")
+    old_payment_status = admission.payment_status
+
+    admission.overall_discount_amount = new_overall_discount
+    if new_overall_discount > Decimal("0.00"):
+        admission.overall_discount_type = "FIXED"
+        admission.overall_discount_value = new_overall_discount
+    else:
+        admission.overall_discount_type = "NONE"
+        admission.overall_discount_value = Decimal("0.00")
+
+    ind_disc = admission.individual_discount_total or Decimal("0.00")
+    admission.total_discount = ind_disc + new_overall_discount
+
+    charges = max(Decimal("0.00"), subtotal - admission.total_discount)
+    admission.taxable_base = charges
+    if admission.gst_enabled:
+        gst_amt = round_money(charges * ((admission.gst_rate or Decimal("0.00")) / Decimal("100.00")))
+        admission.gst_amount = gst_amt
+        admission.total_payable = charges + gst_amt
+    else:
+        admission.gst_amount = Decimal("0.00")
+        admission.total_payable = charges
+
+    ref_stmt = select(func.count(Refund.id)).where(Refund.admission_id == admission.id)
+    ref_count = (await db.execute(ref_stmt)).scalar_one() or 0
+
+    amount_paid = admission.amount_paid or Decimal("0.00")
+    written_off = admission.written_off_amount or Decimal("0.00")
+    is_void = getattr(admission, "document_status", "VALID") == "VOID"
+
+    if is_void:
+        admission.balance_due = Decimal("0.00")
+        admission.payment_status = "VOID"
+    else:
+        admission.balance_due = max(Decimal("0.00"), admission.total_payable - amount_paid - written_off)
+        if ref_count > 0:
+            admission.payment_status = "REFUNDED" if amount_paid <= Decimal("0.00") else "PARTIALLY_REFUNDED"
+        elif amount_paid >= admission.total_payable or admission.balance_due <= Decimal("0.00"):
+            admission.payment_status = "PAID"
+        elif amount_paid > Decimal("0.00"):
+            admission.payment_status = "PARTIALLY_PAID"
+        else:
+            admission.payment_status = "UNPAID"
+
+    # Keep stored per-item balance_due values in sync with admission.balance_due
+    # without touching per-item discount_amount or overall_discount_share.
+    items_list = list(admission.items or [])
+    if items_list:
+        if is_void or admission.balance_due <= Decimal("0.00"):
+            for itm in items_list:
+                itm.balance_due = Decimal("0.00")
+        else:
+            active_items = [
+                itm for itm in items_list
+                if (itm.status != "DISCONTINUED" and getattr(itm, "access_status", "ACTIVE") != "REVOKED")
+                or getattr(itm, "keep_due", False)
+            ]
+            inactive_items = [itm for itm in items_list if itm not in active_items]
+            for itm in inactive_items:
+                itm.balance_due = Decimal("0.00")
+
+            target_items = active_items if active_items else items_list
+            weights = [
+                max(
+                    Decimal("0.00"),
+                    (itm.original_price or Decimal("0.00"))
+                    - (itm.discount_amount or Decimal("0.00"))
+                    - (itm.amount_collected or Decimal("0.00"))
+                    - (itm.written_off_amount or Decimal("0.00")),
+                )
+                for itm in target_items
+            ]
+            total_weight = sum(weights, Decimal("0.00"))
+            if total_weight <= Decimal("0.00"):
+                weights = [
+                    max(Decimal("0.00"), (itm.original_price or Decimal("0.00")) - (itm.discount_amount or Decimal("0.00")))
+                    for itm in target_items
+                ]
+                total_weight = sum(weights, Decimal("0.00"))
+
+            allocated = Decimal("0.00")
+            for idx, itm in enumerate(target_items):
+                if idx == len(target_items) - 1:
+                    itm.balance_due = max(Decimal("0.00"), admission.balance_due - allocated)
+                else:
+                    if total_weight > Decimal("0.00"):
+                        share_due = round_money(admission.balance_due * (weights[idx] / total_weight))
+                    else:
+                        share_due = round_money(admission.balance_due / Decimal(len(target_items)))
+                    itm.balance_due = share_due
+                    allocated += share_due
+
+    audit = AuditLog(
+        user_id=current_user.id,
+        action="ADMISSION_DISCOUNT_EDITED",
+        entity_type="ADMISSION",
+        entity_id=admission.id,
+        details=json.dumps({
+            "admission_id": str(admission.id),
+            "admission_number": admission.admission_number,
+            "student_id": str(admission.student_id),
+            "student_name": admission.student_name_snapshot,
+            "edited_by": current_user.full_name or current_user.email,
+            "edited_by_id": str(current_user.id),
+            "edited_at": datetime.now(timezone.utc).isoformat(),
+            "edit_reason": clean_reason,
+            "old_overall_discount": float(old_overall_discount),
+            "new_overall_discount": float(new_overall_discount),
+            "old_total_discount": float(old_total_discount),
+            "new_total_discount": float(admission.total_discount),
+            "old_total_payable": float(old_total_payable),
+            "new_total_payable": float(admission.total_payable),
+            "old_balance_due": float(old_balance_due),
+            "new_balance_due": float(admission.balance_due),
+            "old_payment_status": old_payment_status,
+            "new_payment_status": admission.payment_status,
+            "changes": {
+                "overall_discount_amount": {
+                    "old": float(old_overall_discount),
+                    "new": float(new_overall_discount),
+                },
+                "total_payable": {
+                    "old": float(old_total_payable),
+                    "new": float(admission.total_payable),
+                },
+                "balance_due": {
+                    "old": float(old_balance_due),
+                    "new": float(admission.balance_due),
+                },
+            },
+        }),
+    )
+    db.add(audit)
+    await db.commit()
+
+    await invalidate_enrollment_and_admission_cache(
+        student_id=admission.student_id,
+        admission_id=admission.id,
+    )
+    await invalidate_payment_and_refund_cache(
+        student_id=admission.student_id,
+        admission_id=admission.id,
+    )
+
+    refreshed_res = await db.execute(
+        select(Admission)
+        .options(
+            selectinload(Admission.items).selectinload(AdmissionItem.demo_item),
+            selectinload(Admission.student),
+            selectinload(Admission.payments),
+        )
+        .where(Admission.id == admission.id)
+    )
+    refreshed = refreshed_res.scalar_one()
+    return refreshed
 
 @router.post("/{admission_id}/cancel", response_model=AdmissionResponse)
 async def cancel_admission(
