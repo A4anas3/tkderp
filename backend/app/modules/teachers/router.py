@@ -2116,7 +2116,11 @@ async def get_teacher_salary_history(
         raise HTTPException(status_code=404, detail="Teacher not found")
 
     cond = or_(SalaryRecord.employee_id == teacher.id, SalaryRecord.employee_name_snapshot.ilike(teacher.name.strip()))
-    stmt = select(SalaryRecord).where(cond).order_by(desc(SalaryRecord.month_year), desc(SalaryRecord.created_at))
+    stmt = (
+        select(SalaryRecord)
+        .where(SalaryRecord.is_deleted.is_(False), cond)
+        .order_by(desc(SalaryRecord.month_year), desc(SalaryRecord.created_at))
+    )
     records = (await db.execute(stmt)).scalars().all()
 
     resp = []

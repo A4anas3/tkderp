@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Printer,
   Edit2,
+  Trash2,
 } from 'lucide-react';
 import DataTable from '../../components/common/DataTable';
 import Modal from '../../components/common/Modal';
@@ -187,6 +188,11 @@ export default function ExpensesPage() {
   });
 
   const [submitting, setSubmitting] = useState(false);
+  const [deletingExpense, setDeletingExpense] = useState(null);
+  const [deleteExpError, setDeleteExpError] = useState('');
+  const [deletingSalary, setDeletingSalary] = useState(null);
+  const [deleteSalError, setDeleteSalError] = useState('');
+  const [deleteLoading, setDeleteLoading] = useState(false);
   const [salarySlipToShow, setSalarySlipToShow] = useState(null);
 
   // Load Categories (full list for dropdowns)
@@ -669,6 +675,40 @@ export default function ExpensesPage() {
     }
   };
 
+  // Delete Daily Expense
+  const handleOpenDeleteExpense = (exp) => {
+    setDeleteExpError('');
+    setDeletingExpense(exp);
+  };
+
+  const handleCloseDeleteExpense = () => {
+    if (deleteLoading) return;
+    setDeletingExpense(null);
+    setDeleteExpError('');
+  };
+
+  const handleConfirmDeleteExpense = async () => {
+    if (!deletingExpense) return;
+    setDeleteExpError('');
+    setDeleteLoading(true);
+    try {
+      await expenseApi.deleteExpense(deletingExpense.id);
+      success(`Expense deleted: ${deletingExpense.title}`);
+      setDeletingExpense(null);
+      if (expenses.length === 1 && expPage > 1) {
+        setExpPage((p) => p - 1);
+      } else {
+        await loadExpenses();
+      }
+    } catch (err) {
+      const msg = err.message || 'Failed to delete expense';
+      setDeleteExpError(msg);
+      error(msg);
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
+
   // Create Salary Record & Disburse Payment in One Click
   const handleCreateSalary = async (e) => {
     e.preventDefault();
@@ -975,6 +1015,41 @@ export default function ExpensesPage() {
     }
   };
 
+  // Delete Salary Entry
+  const handleOpenDeleteSalary = (record) => {
+    setDeleteSalError('');
+    setDeletingSalary(record);
+  };
+
+  const handleCloseDeleteSalary = () => {
+    if (deleteLoading) return;
+    setDeletingSalary(null);
+    setDeleteSalError('');
+  };
+
+  const handleConfirmDeleteSalary = async () => {
+    if (!deletingSalary) return;
+    setDeleteSalError('');
+    setDeleteLoading(true);
+    try {
+      await expenseApi.deleteSalary(deletingSalary.id);
+      success(`Salary entry deleted for ${deletingSalary.employee_name_snapshot}`);
+      setDeletingSalary(null);
+      if (salaries.length === 1 && salPage > 1) {
+        setSalPage((p) => p - 1);
+      } else {
+        await loadSalaries();
+      }
+      loadSalaryFilterOptions();
+    } catch (err) {
+      const msg = err.message || 'Failed to delete salary record';
+      setDeleteSalError(msg);
+      error(msg);
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
+
   const expenseColumns = [
     {
       header: 'Title / Description',
@@ -1021,7 +1096,7 @@ export default function ExpensesPage() {
       ? [
           {
             header: 'Actions',
-            className: 'text-right w-24 whitespace-nowrap',
+            className: 'text-right w-40 whitespace-nowrap',
             render: (exp) => (
               <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                 <Button
@@ -1032,6 +1107,15 @@ export default function ExpensesPage() {
                   title="Edit Expense"
                 >
                   Edit
+                </Button>
+                <Button
+                  size="xs"
+                  variant="danger-soft"
+                  icon={Trash2}
+                  onClick={() => handleOpenDeleteExpense(exp)}
+                  title="Delete Expense"
+                >
+                  Delete
                 </Button>
               </div>
             ),
@@ -1149,7 +1233,7 @@ export default function ExpensesPage() {
     },
     {
       header: 'Actions',
-      className: 'text-right w-48 whitespace-nowrap',
+      className: 'text-right w-64 whitespace-nowrap',
       render: (s) => (
         <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
           <Button
@@ -1162,15 +1246,26 @@ export default function ExpensesPage() {
             Slip
           </Button>
           {canEditExpense && (
-            <Button
-              size="xs"
-              variant="amber"
-              icon={Edit2}
-              onClick={() => handleOpenEditSalary(s)}
-              title="Edit Salary Entry"
-            >
-              Edit
-            </Button>
+            <>
+              <Button
+                size="xs"
+                variant="amber"
+                icon={Edit2}
+                onClick={() => handleOpenEditSalary(s)}
+                title="Edit Salary Entry"
+              >
+                Edit
+              </Button>
+              <Button
+                size="xs"
+                variant="danger-soft"
+                icon={Trash2}
+                onClick={() => handleOpenDeleteSalary(s)}
+                title="Delete Salary Entry"
+              >
+                Delete
+              </Button>
+            </>
           )}
           {s.status !== 'PAID' ? (
             <Button size="xs" variant="success-soft" onClick={() => handleOpenPaySalary(s)}>
@@ -2686,6 +2781,136 @@ export default function ExpensesPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Expense Confirmation Modal */}
+      <Modal
+        isOpen={Boolean(deletingExpense)}
+        onClose={handleCloseDeleteExpense}
+        title="Delete Expense"
+        subtitle="Confirm removal — a full snapshot is preserved in the audit log"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          {deleteExpError && (
+            <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+              <span>{deleteExpError}</span>
+            </div>
+          )}
+
+          <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-900">
+            Are you sure you want to delete this expense? It will be removed from the expenses list, totals, and financial reports, while remaining permanently in the system audit trail.
+          </div>
+
+          {deletingExpense && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-slate-500 font-semibold">Title</span>
+                <span className="font-bold text-black text-right">{deletingExpense.title}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-500 font-semibold">Amount</span>
+                <span className="font-mono font-bold text-rose-800">₹{formatINR(deletingExpense.amount)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-500 font-semibold">Expense Date</span>
+                <span className="font-mono font-semibold text-black">{deletingExpense.expense_date}</span>
+              </div>
+              {deletingExpense.category_name && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-500 font-semibold">Category</span>
+                  <span className="font-semibold text-slate-800">{deletingExpense.category_name}</span>
+                </div>
+              )}
+              {deletingExpense.payment_mode && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-500 font-semibold">Payment Mode</span>
+                  <span className="font-mono font-semibold text-slate-800">{deletingExpense.payment_mode}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="pt-2 flex justify-end gap-2 border-t border-slate-100">
+            <Button variant="secondary" onClick={handleCloseDeleteExpense} disabled={deleteLoading}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              icon={Trash2}
+              loading={deleteLoading}
+              onClick={handleConfirmDeleteExpense}
+            >
+              Confirm Delete
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Delete Salary Entry Confirmation Modal */}
+      <Modal
+        isOpen={Boolean(deletingSalary)}
+        onClose={handleCloseDeleteSalary}
+        title="Delete Salary Entry"
+        subtitle="Confirm removal — a full snapshot is preserved in the audit log"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          {deleteSalError && (
+            <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+              <span>{deleteSalError}</span>
+            </div>
+          )}
+
+          <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-900">
+            Are you sure you want to delete this payroll entry? It will be removed from the payroll table, totals, and financial reports, while remaining permanently in the system audit trail.
+          </div>
+
+          {deletingSalary && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-slate-500 font-semibold">Staff / Faculty</span>
+                <span className="font-bold text-black text-right">{deletingSalary.employee_name_snapshot}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-500 font-semibold">Month</span>
+                <span className="font-mono font-semibold text-black">{deletingSalary.month_year}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-500 font-semibold">Payable / Paid</span>
+                <span className="font-mono font-bold text-rose-800">
+                  ₹{formatINR(deletingSalary.salary_amount)} / ₹{formatINR(deletingSalary.paid_amount)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-500 font-semibold">
+                  {deletingSalary.payment_date ? 'Payment Date' : 'Due Date'}
+                </span>
+                <span className="font-mono font-semibold text-black">
+                  {deletingSalary.payment_date || deletingSalary.due_date}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="pt-2 flex justify-end gap-2 border-t border-slate-100">
+            <Button variant="secondary" onClick={handleCloseDeleteSalary} disabled={deleteLoading}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              icon={Trash2}
+              loading={deleteLoading}
+              onClick={handleConfirmDeleteSalary}
+            >
+              Confirm Delete
+            </Button>
+          </div>
+        </div>
       </Modal>
 
       {/* Printable Salary Slip Modal */}

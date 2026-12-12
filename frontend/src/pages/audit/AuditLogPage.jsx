@@ -30,6 +30,7 @@ import {
   ArrowLeftRight,
   Sparkles,
   BookOpen,
+  Trash2,
 } from 'lucide-react';
 import { auditApi } from '../../services/allApis';
 import { useToast } from '../../context/ToastContext';
@@ -82,8 +83,18 @@ export function getActionMeta(action) {
       return { label: 'Purchase Cancelled', variant: 'danger', icon: XCircle };
     case 'EXPENSE_CREATED':
       return { label: 'Expense Recorded', variant: 'purple', icon: Wallet };
+    case 'EXPENSE_EDITED':
+      return { label: 'Expense Edited', variant: 'warning', icon: Edit2 };
+    case 'EXPENSE_DELETED':
+      return { label: 'Expense Deleted', variant: 'danger', icon: Trash2 };
+    case 'SALARY_RECORD_CREATED':
+      return { label: 'Salary Entry Created', variant: 'purple', icon: Wallet };
     case 'SALARY_PAID':
       return { label: 'Salary Paid', variant: 'purple', icon: Wallet };
+    case 'SALARY_EDITED':
+      return { label: 'Salary Edited', variant: 'warning', icon: Edit2 };
+    case 'SALARY_DELETED':
+      return { label: 'Salary Deleted', variant: 'danger', icon: Trash2 };
     case 'TEACHER_PAYOUT_RECORDED':
       return { label: 'Teacher Payout', variant: 'purple', icon: Wallet };
     case 'REFRESH_STATUSES_JOB_RUN':
@@ -207,6 +218,55 @@ export function AuditDetailsSummary({ audit }) {
         {parsed.reason && (
           <span className="text-slate-800 text-xs italic truncate max-w-xs">
             "{parsed.reason}"
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  if (audit.action === 'EXPENSE_DELETED' || (parsed.title && parsed.amount !== undefined)) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {parsed.title && <span className="font-bold text-black">{parsed.title}</span>}
+        {parsed.amount !== undefined && (
+          <span className="font-bold text-rose-800">₹{Number(parsed.amount).toLocaleString('en-IN')}</span>
+        )}
+        {parsed.category && (
+          <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-semibold">
+            {parsed.category}
+          </span>
+        )}
+        {parsed.expense_date && (
+          <span className="font-mono text-[10px] text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+            {parsed.expense_date}
+          </span>
+        )}
+        {parsed.payment_mode && (
+          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-black font-mono text-[10px] uppercase font-bold border border-slate-200">
+            {parsed.payment_mode}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  if (audit.action === 'SALARY_DELETED') {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {parsed.employee_name && <span className="font-bold text-black">{parsed.employee_name}</span>}
+        {parsed.month_year && (
+          <span className="font-mono text-[10px] text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 font-bold">
+            {parsed.month_year}
+          </span>
+        )}
+        {parsed.salary_amount !== undefined && (
+          <span className="font-bold text-rose-800">
+            Payable: ₹{Number(parsed.salary_amount).toLocaleString('en-IN')}
+          </span>
+        )}
+        {parsed.paid_amount !== undefined && (
+          <span className="text-slate-700 text-[11px]">
+            (Paid: ₹{Number(parsed.paid_amount).toLocaleString('en-IN')})
           </span>
         )}
       </div>

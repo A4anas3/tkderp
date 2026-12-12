@@ -317,7 +317,7 @@ async def get_audit_stats(
 
     fin_q = await db.execute(
         select(func.count(AuditLog.id)).where(
-            AuditLog.entity_type.in_(["PAYMENT", "REFUND", "EXPENSE", "SALARY"])
+            AuditLog.entity_type.in_(["PAYMENT", "REFUND", "EXPENSE", "SALARY", "SALARY_RECORD"])
         )
     )
     financial_events = fin_q.scalar_one()

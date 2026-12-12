@@ -1,8 +1,8 @@
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
-from sqlalchemy import String, Date, Numeric, Text, Boolean, ForeignKey, Integer
+from sqlalchemy import String, Date, DateTime, Numeric, Text, Boolean, ForeignKey, Integer
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database.base import BaseModel
@@ -25,6 +25,9 @@ class Expense(BaseModel):
     transaction_reference: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     added_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false", index=True)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     category: Mapped["ExpenseCategory"] = relationship("ExpenseCategory", lazy="joined")
 
@@ -45,3 +48,6 @@ class SalaryRecord(BaseModel):
     base_salary: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
     holidays_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=0)
     paid_leave_days_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false", index=True)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

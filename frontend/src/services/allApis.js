@@ -442,6 +442,10 @@ export const expenseApi = {
     const res = await api.patch(`/expenses/${id}`, data);
     return res.data;
   },
+  deleteExpense: async (id) => {
+    const res = await api.delete(`/expenses/${id}`);
+    return res.data;
+  },
   listSalaries: async (params) => {
     const res = await api.get('/expenses/salaries', { params });
     return res.data;
@@ -460,6 +464,10 @@ export const expenseApi = {
   },
   updateSalary: async (recordId, data) => {
     const res = await api.patch(`/expenses/salaries/${recordId}`, data);
+    return res.data;
+  },
+  deleteSalary: async (recordId) => {
+    const res = await api.delete(`/expenses/salaries/${recordId}`);
     return res.data;
   },
   getSalarySlip: async (recordId) => {

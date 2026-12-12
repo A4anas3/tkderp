@@ -290,10 +290,11 @@ async def get_linked_teacher_by_employee_id(
         await db.execute(
             select(SalaryRecord)
             .where(
+                SalaryRecord.is_deleted.is_(False),
                 or_(
                     SalaryRecord.employee_id == teacher.id,
                     SalaryRecord.employee_name_snapshot.ilike(teacher.name.strip()),
-                )
+                ),
             )
             .order_by(desc(SalaryRecord.month_year), desc(SalaryRecord.created_at))
             .limit(1)

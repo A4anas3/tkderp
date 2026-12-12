@@ -135,7 +135,7 @@ async def list_expenses(
     hit, cached = await cache_get(cache_key)
     if hit:
         return cached
-    conditions = []
+    conditions = [Expense.is_deleted.is_(False)]
 
     if search and search.strip():
         search_pattern = f"%{search.strip()}%"
@@ -283,7 +283,7 @@ async def update_expense(
     res = await db.execute(
         select(Expense)
         .options(selectinload(Expense.category))
-        .where(Expense.id == expense_id)
+        .where(Expense.id == expense_id, Expense.is_deleted.is_(False))
     )
     expense = res.scalar_one_or_none()
     if not expense:
@@ -413,6 +413,68 @@ async def update_expense(
         added_by=expense.added_by,
     )
 
+
+@router.delete("/{expense_id}", status_code=status.HTTP_200_OK)
+async def delete_expense(
+    expense_id: uuid.UUID,
+    reason: Optional[str] = Query(None, max_length=500),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cashier_or_admin),
+):
+    """Soft-delete an expense while preserving a full snapshot in the audit log."""
+    res = await db.execute(
+        select(Expense)
+        .options(selectinload(Expense.category))
+        .where(Expense.id == expense_id, Expense.is_deleted.is_(False))
+    )
+    expense = res.scalar_one_or_none()
+    if not expense:
+        raise HTTPException(status_code=404, detail="Expense not found")
+
+    deleted_at = datetime.now(timezone.utc)
+    category_name = expense.category.name if expense.category else None
+    clean_reason = reason.strip() if isinstance(reason, str) and reason.strip() else None
+
+    expense.is_deleted = True
+    expense.deleted_at = deleted_at
+    expense.deleted_by = current_user.id
+
+    details_payload = {
+        "expense_id": str(expense.id),
+        "title": expense.title,
+        "category_id": str(expense.category_id),
+        "category": category_name,
+        "amount": float(expense.amount),
+        "expense_date": str(expense.expense_date),
+        "payment_mode": expense.payment_mode,
+        "transaction_reference": expense.transaction_reference,
+        "notes": expense.notes,
+        "added_by": str(expense.added_by) if expense.added_by else None,
+        "deleted_by": current_user.full_name or current_user.email,
+        "deleted_by_id": str(current_user.id),
+        "deleted_by_email": current_user.email,
+        "deleted_at": deleted_at.isoformat(),
+    }
+    if clean_reason:
+        details_payload["delete_reason"] = clean_reason
+
+    audit = AuditLog(
+        user_id=current_user.id,
+        action="EXPENSE_DELETED",
+        entity_type="EXPENSE",
+        entity_id=expense.id,
+        details=json.dumps(details_payload),
+    )
+    db.add(audit)
+    await db.commit()
+    await invalidate_expense_and_salary_cache()
+
+    return {
+        "message": "Expense deleted",
+        "id": str(expense.id),
+        "deleted_at": deleted_at.isoformat(),
+    }
+
 async def _get_teacher_attendance_counts(
     db: AsyncSession, teacher_id: uuid.UUID, month_year: str
 ) -> tuple[int, int, int]:
@@ -503,7 +565,9 @@ async def get_salary_filter_options(
             SalaryRecord.employee_id,
             SalaryRecord.employee_name_snapshot,
             SalaryRecord.employee_type,
-        ).distinct()
+        )
+        .where(SalaryRecord.is_deleted.is_(False))
+        .distinct()
     )
     for emp_id, emp_name, emp_type in sal_emp_res.all():
         clean_name = (emp_name or "").strip()
@@ -531,7 +595,10 @@ async def get_salary_filter_options(
     staff_options = sorted(staff_map.values(), key=lambda x: x.employee_name.lower())
 
     months_res = await db.execute(
-        select(SalaryRecord.month_year).distinct().order_by(desc(SalaryRecord.month_year))
+        select(SalaryRecord.month_year)
+        .where(SalaryRecord.is_deleted.is_(False))
+        .distinct()
+        .order_by(desc(SalaryRecord.month_year))
     )
     months = [m for m in months_res.scalars().all() if m]
 
@@ -561,7 +628,7 @@ async def list_salary_records(
     hit, cached = await cache_get(cache_key)
     if hit:
         return cached
-    conditions = []
+    conditions = [SalaryRecord.is_deleted.is_(False)]
 
     if search and search.strip():
         search_pattern = f"%{search.strip()}%"
@@ -731,7 +798,12 @@ async def pay_salary(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_cashier_or_admin)
 ):
-    res = await db.execute(select(SalaryRecord).where(SalaryRecord.id == record_id))
+    res = await db.execute(
+        select(SalaryRecord).where(
+            SalaryRecord.id == record_id,
+            SalaryRecord.is_deleted.is_(False),
+        )
+    )
     record = res.scalar_one_or_none()
     if not record:
         raise HTTPException(status_code=404, detail="Salary record not found")
@@ -801,7 +873,12 @@ async def update_salary_record(
         raise HTTPException(status_code=400, detail="edit_reason is required")
     clean_reason = payload.edit_reason.strip()
 
-    res = await db.execute(select(SalaryRecord).where(SalaryRecord.id == record_id))
+    res = await db.execute(
+        select(SalaryRecord).where(
+            SalaryRecord.id == record_id,
+            SalaryRecord.is_deleted.is_(False),
+        )
+    )
     record = res.scalar_one_or_none()
     if not record:
         raise HTTPException(status_code=404, detail="Salary record not found")
@@ -979,6 +1056,73 @@ async def update_salary_record(
     )
 
 
+@router.delete("/salaries/{record_id}", status_code=status.HTTP_200_OK)
+async def delete_salary_record(
+    record_id: uuid.UUID,
+    reason: Optional[str] = Query(None, max_length=500),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_cashier_or_admin),
+):
+    """Soft-delete a salary/payroll record while preserving a full snapshot in the audit log."""
+    res = await db.execute(
+        select(SalaryRecord).where(
+            SalaryRecord.id == record_id,
+            SalaryRecord.is_deleted.is_(False),
+        )
+    )
+    record = res.scalar_one_or_none()
+    if not record:
+        raise HTTPException(status_code=404, detail="Salary record not found")
+
+    deleted_at = datetime.now(timezone.utc)
+    clean_reason = reason.strip() if isinstance(reason, str) and reason.strip() else None
+
+    record.is_deleted = True
+    record.deleted_at = deleted_at
+    record.deleted_by = current_user.id
+
+    details_payload = {
+        "record_id": str(record.id),
+        "employee_id": str(record.employee_id) if record.employee_id else None,
+        "employee_name": record.employee_name_snapshot,
+        "employee_type": record.employee_type,
+        "month_year": record.month_year,
+        "base_salary": float(record.base_salary) if record.base_salary is not None else None,
+        "salary_amount": float(record.salary_amount),
+        "paid_amount": float(record.paid_amount),
+        "due_date": str(record.due_date),
+        "payment_date": str(record.payment_date) if record.payment_date else None,
+        "payment_mode": record.payment_mode,
+        "status": record.status,
+        "holidays_count": record.holidays_count,
+        "paid_leave_days_count": record.paid_leave_days_count,
+        "notes": record.notes,
+        "deleted_by": current_user.full_name or current_user.email,
+        "deleted_by_id": str(current_user.id),
+        "deleted_by_email": current_user.email,
+        "deleted_at": deleted_at.isoformat(),
+    }
+    if clean_reason:
+        details_payload["delete_reason"] = clean_reason
+
+    audit = AuditLog(
+        user_id=current_user.id,
+        action="SALARY_DELETED",
+        entity_type="SALARY_RECORD",
+        entity_id=record.id,
+        details=json.dumps(details_payload),
+    )
+    db.add(audit)
+    await db.commit()
+    await invalidate_expense_and_salary_cache()
+
+    return {
+        "message": "Salary record deleted",
+        "id": str(record.id),
+        "deleted_at": deleted_at.isoformat(),
+    }
+
+
 def _parse_month_info(month_year: str) -> tuple[str, int]:
     """Return human-readable month label (e.g. 'November 2026') and real calendar day count."""
     try:
@@ -1004,7 +1148,12 @@ async def get_salary_slip(
     if hit:
         return cached
 
-    res = await db.execute(select(SalaryRecord).where(SalaryRecord.id == record_id))
+    res = await db.execute(
+        select(SalaryRecord).where(
+            SalaryRecord.id == record_id,
+            SalaryRecord.is_deleted.is_(False),
+        )
+    )
     record = res.scalar_one_or_none()
     if not record:
         raise HTTPException(status_code=404, detail="Salary record not found")

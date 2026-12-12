@@ -75,10 +75,12 @@ async def get_admin_dashboard(
 
     total_expenses = (await db.execute(
         select(func.coalesce(func.sum(Expense.amount), Decimal("0.00")))
+        .where(Expense.is_deleted.is_(False))
     )).scalar_one()
 
     total_salaries_paid = (await db.execute(
         select(func.coalesce(func.sum(SalaryRecord.paid_amount), Decimal("0.00")))
+        .where(SalaryRecord.is_deleted.is_(False))
     )).scalar_one()
 
     total_outflows = total_expenses + total_salaries_paid
@@ -172,7 +174,7 @@ async def get_cashier_dashboard(
     # Today's expenses
     today_exp = (await db.execute(
         select(func.coalesce(func.sum(Expense.amount), Decimal("0.00")))
-        .where(Expense.expense_date == today)
+        .where(Expense.is_deleted.is_(False), Expense.expense_date == today)
     )).scalar_one()
 
     # Today's admissions count

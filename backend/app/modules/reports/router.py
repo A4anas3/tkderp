@@ -1212,14 +1212,14 @@ async def get_cash_movement_report(
         # Outflow 1: Daily Expenses
         exp_res = await db.execute(
             select(func.coalesce(func.sum(Expense.amount), Decimal("0.00")))
-            .where(Expense.expense_date >= f_date, Expense.expense_date <= t_date)
+            .where(Expense.is_deleted.is_(False), Expense.expense_date >= f_date, Expense.expense_date <= t_date)
         )
         total_expenses = exp_res.scalar_one()
 
         # Outflow 2: Salaries
         sal_res = await db.execute(
             select(func.coalesce(func.sum(SalaryRecord.paid_amount), Decimal("0.00")))
-            .where(SalaryRecord.payment_date >= f_date, SalaryRecord.payment_date <= t_date)
+            .where(SalaryRecord.is_deleted.is_(False), SalaryRecord.payment_date >= f_date, SalaryRecord.payment_date <= t_date)
         )
         total_salaries = sal_res.scalar_one()
 
@@ -1251,12 +1251,12 @@ async def get_cash_movement_report(
 
                 d_exp = (await db.execute(
                     select(func.coalesce(func.sum(Expense.amount), Decimal("0.00")))
-                    .where(Expense.expense_date == cur)
+                    .where(Expense.is_deleted.is_(False), Expense.expense_date == cur)
                 )).scalar_one()
 
                 d_sal = (await db.execute(
                     select(func.coalesce(func.sum(SalaryRecord.paid_amount), Decimal("0.00")))
-                    .where(SalaryRecord.payment_date == cur)
+                    .where(SalaryRecord.is_deleted.is_(False), SalaryRecord.payment_date == cur)
                 )).scalar_one()
 
                 d_ref = (await db.execute(
@@ -1302,12 +1302,12 @@ async def get_cash_movement_report(
 
                 m_exp = (await db.execute(
                     select(func.coalesce(func.sum(Expense.amount), Decimal("0.00")))
-                    .where(Expense.expense_date >= win_start, Expense.expense_date <= win_end)
+                    .where(Expense.is_deleted.is_(False), Expense.expense_date >= win_start, Expense.expense_date <= win_end)
                 )).scalar_one()
 
                 m_sal = (await db.execute(
                     select(func.coalesce(func.sum(SalaryRecord.paid_amount), Decimal("0.00")))
-                    .where(SalaryRecord.payment_date >= win_start, SalaryRecord.payment_date <= win_end)
+                    .where(SalaryRecord.is_deleted.is_(False), SalaryRecord.payment_date >= win_start, SalaryRecord.payment_date <= win_end)
                 )).scalar_one()
 
                 m_ref = (await db.execute(
@@ -1393,13 +1393,13 @@ async def get_cash_movement_report(
 
         exp_stmt = (
             select(func.coalesce(func.sum(Expense.amount), Decimal("0.00")))
-            .where(Expense.expense_date >= start_date, Expense.expense_date < end_date)
+            .where(Expense.is_deleted.is_(False), Expense.expense_date >= start_date, Expense.expense_date < end_date)
         )
         daily_exp = (await db.execute(exp_stmt)).scalar_one()
 
         sal_stmt = (
             select(func.coalesce(func.sum(SalaryRecord.paid_amount), Decimal("0.00")))
-            .where(SalaryRecord.payment_date >= start_date, SalaryRecord.payment_date < end_date)
+            .where(SalaryRecord.is_deleted.is_(False), SalaryRecord.payment_date >= start_date, SalaryRecord.payment_date < end_date)
         )
         sal_paid = (await db.execute(sal_stmt)).scalar_one()
 

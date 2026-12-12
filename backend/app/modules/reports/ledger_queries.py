@@ -1115,7 +1115,7 @@ async def get_expenses_detailed(
     Expenses Report:
     Daily operating expenses and salaries disbursed by category and payment mode.
     """
-    exp_conds = []
+    exp_conds = [Expense.is_deleted.is_(False)]
     if from_date:
         exp_conds.append(Expense.expense_date >= from_date)
     if to_date:
@@ -1134,7 +1134,11 @@ async def get_expenses_detailed(
     )
     exp_rows = (await db.execute(exp_stmt)).all()
 
-    sal_conds = [SalaryRecord.status == "PAID", SalaryRecord.paid_amount > Decimal("0.00")]
+    sal_conds = [
+        SalaryRecord.is_deleted.is_(False),
+        SalaryRecord.status == "PAID",
+        SalaryRecord.paid_amount > Decimal("0.00"),
+    ]
     if from_date:
         sal_conds.append(SalaryRecord.payment_date >= from_date)
     if to_date:
@@ -1806,14 +1810,14 @@ async def get_summary_dashboard_detailed(
     tot_due = (await db.execute(select(func.coalesce(func.sum(Admission.balance_due), Decimal("0.00"))).where(*adm_conds))).scalar_one()
 
     # 3. Total Expenses in period
-    exp_conds = []
+    exp_conds = [Expense.is_deleted.is_(False)]
     if f_date:
         exp_conds.append(Expense.expense_date >= f_date)
     if t_date:
         exp_conds.append(Expense.expense_date <= t_date)
     tot_exp = (await db.execute(select(func.coalesce(func.sum(Expense.amount), Decimal("0.00"))).where(*exp_conds))).scalar_one()
 
-    sal_conds = [SalaryRecord.status == "PAID"]
+    sal_conds = [SalaryRecord.is_deleted.is_(False), SalaryRecord.status == "PAID"]
     if f_date:
         sal_conds.append(SalaryRecord.payment_date >= f_date)
     if t_date:
@@ -1854,12 +1858,12 @@ async def get_summary_dashboard_detailed(
 
             d_exp = (await db.execute(
                 select(func.coalesce(func.sum(Expense.amount), Decimal("0.00")))
-                .where(Expense.expense_date == cur)
+                .where(and_(Expense.expense_date == cur, Expense.is_deleted.is_(False)))
             )).scalar_one()
 
             d_sal = (await db.execute(
                 select(func.coalesce(func.sum(SalaryRecord.paid_amount), Decimal("0.00")))
-                .where(and_(SalaryRecord.status == "PAID", SalaryRecord.payment_date == cur))
+                .where(and_(SalaryRecord.is_deleted.is_(False), SalaryRecord.status == "PAID", SalaryRecord.payment_date == cur))
             )).scalar_one()
 
             d_ref = (await db.execute(
@@ -1907,12 +1911,12 @@ async def get_summary_dashboard_detailed(
 
             m_exp = (await db.execute(
                 select(func.coalesce(func.sum(Expense.amount), Decimal("0.00")))
-                .where(and_(Expense.expense_date >= m_start, Expense.expense_date <= m_end))
+                .where(and_(Expense.is_deleted.is_(False), Expense.expense_date >= m_start, Expense.expense_date <= m_end))
             )).scalar_one()
 
             m_sal = (await db.execute(
                 select(func.coalesce(func.sum(SalaryRecord.paid_amount), Decimal("0.00")))
-                .where(and_(SalaryRecord.status == "PAID", SalaryRecord.payment_date >= m_start, SalaryRecord.payment_date <= m_end))
+                .where(and_(SalaryRecord.is_deleted.is_(False), SalaryRecord.status == "PAID", SalaryRecord.payment_date >= m_start, SalaryRecord.payment_date <= m_end))
             )).scalar_one()
 
             m_ref = (await db.execute(
